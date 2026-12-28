@@ -62,6 +62,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
@@ -547,6 +548,14 @@ public class OnkyoHandler extends OnkyoUpnpHandler implements OnkyoEventListener
                 InputSource is = new InputSource(sr);
                 Document doc = builder.parse(is);
 
+                Node model = doc.getDocumentElement().getElementsByTagName("model").item(0);
+                if (model != null) {
+                    String modelId = model.getTextContent().strip();
+                    if (!modelId.isEmpty()) {
+                        updateProperty(Thing.PROPERTY_MODEL_ID, modelId);
+                    }
+                }
+
                 NodeList selectableInputs = doc.getDocumentElement().getElementsByTagName("selector");
                 populateInputs(selectableInputs);
             }
@@ -558,7 +567,7 @@ public class OnkyoHandler extends OnkyoUpnpHandler implements OnkyoEventListener
     @Override
     public void connectionError(String ip, String errorMsg) {
         logger.debug("Connection error occurred to Onkyo Receiver @{}", ip);
-        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, errorMsg);
+        updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, errorMsg);
     }
 
     private State convertDeviceValueToOpenHabState(String data, Class<?> classToConvert) {

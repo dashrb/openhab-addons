@@ -52,19 +52,20 @@ import com.google.gson.JsonObject;
 
 /**
  * @author Danny Baumann - Initial contribution
+ * @author Thomas Foks - Support for devices without quota data
  */
 @NonNullByDefault
 abstract class AbstractEcoflowHandler extends BaseThingHandler {
     protected final Logger logger = LoggerFactory.getLogger(AbstractEcoflowHandler.class);
-
     private final SchedulerTask initTask;
     private final SchedulerTask mqttMessageWatchdogTask;
     protected String serialNumber = "<unset>";
     private final Map<String, ChannelMapping> mappingsByListId = new HashMap<>();
     private final Map<String, Map<String, ChannelMapping>> mappingsByMqttId = new HashMap<>();
     private final Map<String, Instant> mqttMessageTimestampsByGroup = new HashMap<>();
+    private boolean disposed = false;
 
-    private static final int MQTT_MESSAGE_TIMEOUT_SECONDS = 5 * 60;
+    private static final int DEFAULT_MQTT_MESSAGE_TIMEOUT_SECONDS = 5 * 60;
 
     protected AbstractEcoflowHandler(Thing thing, List<ChannelMapping> mappings) {
         super(thing);
@@ -73,7 +74,8 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
                 this::checkForStaleMqttMessages);
 
         for (ChannelMapping mapping : mappings) {
-            mappingsByListId.put(mapping.groupKey + "." + mapping.valueKey, mapping);
+            String prefix = mapping.groupKey.isEmpty() ? "" : mapping.groupKey + ".";
+            mappingsByListId.put(prefix + mapping.valueKey, mapping);
             Map<String, ChannelMapping> mqttMappings = mappingsByMqttId.get(mapping.groupKey);
             if (mqttMappings == null) {
                 mqttMappings = new HashMap<>();
@@ -85,9 +87,13 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
 
     @Override
     public void handleCommand(ChannelUID channelUID, Command command) {
-        final EcoflowApiHandler apiHandler = getApiHandler();
+        Bridge bridge = getBridge();
+        if (bridge == null) {
+            logger.debug("Bridge unavailable for Thing: {}", thing.getUID());
+            return;
+        }
+        final EcoflowApiHandler apiHandler = getApiHandler(bridge);
         if (apiHandler == null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_UNINITIALIZED);
             return;
         }
 
@@ -112,15 +118,26 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
 
     @Override
     public void initialize() {
+        Bridge bridge = getBridge();
+        if (bridge == null) {
+            logger.debug("Bridge unavailable while initializing Thing: {}", thing.getUID());
+            return;
+        }
+        synchronized (mqttMessageTimestampsByGroup) {
+            disposed = false;
+        }
         serialNumber = getConfigAs(EcoflowDeltaConfiguration.class).serialNumber;
         if (serialNumber.isBlank()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                    "@text/offline.config-error-no-serial");
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/offline.config-error-no-serial");
         } else {
             logger.debug("{}: Initializing handler", serialNumber);
             initTask.setNamePrefix(serialNumber);
             mqttMessageWatchdogTask.setNamePrefix(serialNumber);
-            updateStatus(ThingStatus.UNKNOWN);
+            if (bridge.getStatus() == ThingStatus.OFFLINE) {
+                updateStatus(ThingStatusDetail.BRIDGE_OFFLINE);
+            } else {
+                updateStatus(ThingStatus.UNKNOWN);
+            }
             // Now wait for MQTT connection callback
         }
     }
@@ -129,8 +146,11 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
     public void dispose() {
         super.dispose();
         initTask.cancel();
-        mqttMessageWatchdogTask.cancel();
-        mqttMessageTimestampsByGroup.clear();
+        synchronized (mqttMessageTimestampsByGroup) {
+            disposed = true;
+            mqttMessageWatchdogTask.cancel();
+            mqttMessageTimestampsByGroup.clear();
+        }
     }
 
     public String getSerialNumber() {
@@ -138,9 +158,13 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
     }
 
     private void initDevice() {
-        final EcoflowApiHandler apiHandler = getApiHandler();
+        Bridge bridge = getBridge();
+        if (bridge == null) {
+            logger.debug("Bridge unavailable for Thing: {}", thing.getUID());
+            return;
+        }
+        final EcoflowApiHandler apiHandler = getApiHandler(bridge);
         if (apiHandler == null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_UNINITIALIZED);
             return;
         }
 
@@ -149,8 +173,7 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
             Optional<DeviceListResponseEntry> deviceStatusOpt = api.getDeviceList().stream()
                     .filter(d -> d.serialNumber.equals(serialNumber)).findFirst();
             if (!deviceStatusOpt.isPresent()) {
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                        "@text/offline.config-error-device-not-present");
+                updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.config-error-device-not-present");
                 return;
             }
 
@@ -159,9 +182,9 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ConfigurationException e) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, e.getRawMessage());
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, e.getRawMessage());
         } catch (EcoflowApiException e) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
         }
     }
 
@@ -170,7 +193,7 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
     }
 
     public void handleQuotaMessage(JsonObject payload) {
-        JsonObject params = payload.getAsJsonObject("params");
+        final JsonObject params = extractParamsFromQuotaMessage(payload);
         if (params == null) {
             logger.warn("{}: No parameters in quota message payload: {}", serialNumber, payload);
             return;
@@ -203,16 +226,30 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
         }
     }
 
+    /**
+     * Maximum time without any quota message before the MQTT subscription is considered stalled.
+     */
+    protected int getMqttMessageTimeoutSeconds() {
+        return DEFAULT_MQTT_MESSAGE_TIMEOUT_SECONDS;
+    }
+
+    protected @Nullable JsonObject extractParamsFromQuotaMessage(JsonObject payload) {
+        return payload.getAsJsonObject("params");
+    }
+
     private void initializeChannelStates(EcoflowApi api, boolean online)
             throws EcoflowApiException, InterruptedException {
         if (online) {
-            JsonObject data = api.getDeviceData(serialNumber);
+            final JsonObject data = api.getDeviceData(serialNumber);
             logger.trace("{}: Update channel states from JSON data {}", serialNumber, data);
 
-            updateStatesFromJson(data, mappingsByListId);
-            initMqttMessageTimestamps();
-            mqttMessageWatchdogTask.scheduleRecurring(2, TimeUnit.MINUTES, false);
-            updateStatus(ThingStatus.ONLINE);
+            if (data != null) {
+                updateStatesFromJson(data, mappingsByListId);
+            }
+            // Some devices (e.g. STREAM micro inverter) return no data here and only report via MQTT.
+            // The cloud reports the device as online though, so reflect that and rely on the stale
+            // message watchdog regardless of the 'get all quota' result.
+            setOnlineAndStartWatchdog();
         } else {
             for (Channel channel : getThing().getChannels()) {
                 updateState(channel.getUID(), UnDefType.NULL);
@@ -222,7 +259,21 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
         }
     }
 
-    private void updateStatesFromJson(JsonObject json, Map<String, ChannelMapping> mappings) {
+    /**
+     * Sets the thing online and starts monitoring the MQTT messages, unless the handler was disposed in the meantime.
+     */
+    protected void setOnlineAndStartWatchdog() {
+        synchronized (mqttMessageTimestampsByGroup) {
+            if (disposed) {
+                return;
+            }
+            initMqttMessageTimestamps();
+            mqttMessageWatchdogTask.scheduleRecurring(2, TimeUnit.MINUTES, false);
+        }
+        updateStatus(ThingStatus.ONLINE);
+    }
+
+    protected void updateStatesFromJson(JsonObject json, Map<String, ChannelMapping> mappings) {
         for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
             ChannelMapping mapping = mappings.get(entry.getKey());
             if (mapping != null && entry.getValue().isJsonPrimitive()) {
@@ -241,7 +292,7 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
             for (Map.Entry<String, Instant> entry : mqttMessageTimestampsByGroup.entrySet()) {
                 logger.trace("{}: MQTT message group {} last timestamp: {} ago", serialNumber, entry.getKey(),
                         Duration.between(entry.getValue(), now));
-                if (entry.getValue().plusSeconds(MQTT_MESSAGE_TIMEOUT_SECONDS).isBefore(now)) {
+                if (entry.getValue().plusSeconds(getMqttMessageTimeoutSeconds()).isBefore(now)) {
                     staleGroups.add(entry.getKey());
                 }
             }
@@ -271,7 +322,11 @@ abstract class AbstractEcoflowHandler extends BaseThingHandler {
 
     private @Nullable EcoflowApiHandler getApiHandler() {
         final Bridge bridge = getBridge();
-        if (bridge == null || bridge.getStatus() != ThingStatus.ONLINE) {
+        return bridge == null ? null : getApiHandler(bridge);
+    }
+
+    private @Nullable EcoflowApiHandler getApiHandler(Bridge bridge) {
+        if (bridge.getStatus() != ThingStatus.ONLINE) {
             return null;
         }
         if (bridge.getHandler() instanceof EcoflowApiHandler handler) {

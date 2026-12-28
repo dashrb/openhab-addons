@@ -13,6 +13,7 @@
 package org.openhab.binding.shelly.internal;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.openhab.core.thing.type.ChannelTypeUID;
 
 /**
  * The {@link ShellyBindingConstants} class defines common constants, which are
@@ -211,6 +212,22 @@ public class ShellyBindingConstants {
     public static final String CHANNEL_GROUP_BATTERY = "battery";
     public static final String CHANNEL_SENSOR_BAT_LEVEL = "batteryLevel";
     public static final String CHANNEL_SENSOR_BAT_LOW = "lowBattery";
+    public static final String CHANNEL_SENSOR_CAPACITOR_VOLTAGE = "capacitorVoltage"; // BLU Weather
+
+    // Wall Display Media Player
+    public static final String CHANNEL_GROUP_MEDIA = "media";
+    public static final String CHANNEL_MEDIA_CONTROL = "mediaControl";
+    public static final String CHANNEL_MEDIA_VOLUME = "volume";
+    public static final String CHANNEL_MEDIA_TITLE = "title";
+    public static final String CHANNEL_MEDIA_ARTIST = "artist";
+    public static final String CHANNEL_MEDIA_ALBUM = "album";
+    public static final String CHANNEL_MEDIA_TYPE = "mediaType";
+    public static final String CHANNEL_MEDIA_PLAY_MEDIA_ID = "playMediaId";
+    public static final String CHANNEL_MEDIA_PLAY_RADIO_FAV_ID = "playRadioFavId";
+
+    // Wall Display Thermostat reuses the "control" group and CHANNEL_CONTROL_SETTEMP ("targetTemp") from the TRV
+    // channel set; current_C/output are covered by the existing sensors#temperature / relay#output channels.
+    public static final String CHANNEL_THERMOSTAT_ENABLE = "thermostatEnable";
 
     public static final String CHANNEL_GROUP_LIGHT_CONTROL = "control";
     public static final String CHANNEL_LIGHT_COLOR_MODE = "mode";
@@ -232,7 +249,18 @@ public class ShellyBindingConstants {
 
     // Bulb/RGBW2/Dup in White Mode
     public static final String CHANNEL_GROUP_WHITE_CONTROL = "white";
+    public static final String CHANNEL_COLOR_TEMP_PCT = "temperature-pct";
     public static final String CHANNEL_COLOR_TEMP = "temperature";
+
+    // full channel names
+    public static final String CHAN_FULL_CONTROL_POWER = CHANNEL_GROUP_LIGHT_CONTROL + "#" + CHANNEL_LIGHT_POWER;
+    public static final String CHAN_FULL_CONTROL_BRIGHT = CHANNEL_GROUP_LIGHT_CONTROL + "#" + CHANNEL_BRIGHTNESS;
+    public static final String CHAN_FULL_PRIMARY_COLOR = CHANNEL_GROUP_COLOR_CONTROL + "#" + CHANNEL_COLOR_PICKER;
+    public static final String CHAN_FULL_WHITE_BRIGHT = CHANNEL_GROUP_WHITE_CONTROL + "#" + CHANNEL_BRIGHTNESS;
+
+    // advanced channel types
+    public static final ChannelTypeUID TYPE_UID_ADV_POWER = new ChannelTypeUID(BINDING_ID, "powerAdvanced");
+    public static final ChannelTypeUID TYPE_UID_ADV_BRIGHT = new ChannelTypeUID(BINDING_ID, "brightnessAdvanced");
 
     // Device Status
     public static final String CHANNEL_GROUP_DEV_STATUS = "device";
@@ -243,6 +271,8 @@ public class ShellyBindingConstants {
     public static final String CHANNEL_DEVST_RSSI = "wifiSignal";
     public static final String CHANNEL_DEVST_ITEMP = "internalTemp";
     public static final String CHANNEL_DEVST_WAKEUP = "wakeupReason";
+    public static final String CHANNEL_DEVST_WAKEUP_PERIOD = "wakeupPeriod";
+    public static final String CHANNEL_DEVST_RESTARTREQ = "restartReq";
     public static final String CHANNEL_DEVST_ALARM = "alarm";
     public static final String CHANNEL_DEVST_ACCUWATTS = "accumulatedWatts";
     public static final String CHANNEL_DEVST_ACCUMULATEDPOWER = "accumulatedPower";
@@ -259,13 +289,30 @@ public class ShellyBindingConstants {
 
     public static final String CHANNEL_DEVST_CHARGER = "charger";
     public static final String CHANNEL_DEVST_UPDATE = "updateAvailable";
+    public static final String CHANNEL_DEVST_DEBUG = "deviceDebug";
     public static final String CHANNEL_DEVST_SELFTTEST = "selfTest";
     public static final String CHANNEL_DEVST_VOLTAGE = "supplyVoltage";
     public static final String CHANNEL_DEVST_CALIBRATED = "calibrated";
     public static final String CHANNEL_DEVST_FIRMWARE = "firmware";
+    public static final String CHANNEL_DEVST_RELAY_IN_THERMOSTAT = "relayInThermostat";
+    public static final String CHANNEL_DEVST_SENSOR_IN_THERMOSTAT = "sensorInThermostat";
+
+    // Diagnostics (Gen2+ only)
+    public static final String CHANNEL_GROUP_DIAG = "diagnostics";
+    public static final String CHANNEL_DIAG_TOTALMEM = "totalMem";
+    public static final String CHANNEL_DIAG_FREEMEM = "freeMem";
+    public static final String CHANNEL_DIAG_TOTALFS = "totalFS";
+    public static final String CHANNEL_DIAG_FREEFS = "freeFS";
+    public static final String CHANNEL_DIAG_RESTARTS = "restarts";
+    public static final String CHANNEL_DIAG_TIMEOUTERRORS = "timeoutErrors";
+    public static final String CHANNEL_DIAG_ALARMS = "alarms";
+    public static final String CHANNEL_DIAG_LASTALARM = "lastAlarm";
+    public static final String CHANNEL_DIAG_PROTOCOLERRORS = "protocolErrors";
+    public static final String CHANNEL_DIAG_MAXITEMP = "maxInternalTemp";
 
     public static final String CHANNEL_LED_STATUS_DISABLE = "statusLed";
     public static final String CHANNEL_LED_POWER_DISABLE = "powerLed";
+    public static final String CHANNEL_DEVST_SCREEN = "screen"; // Wall Display
     // Button/xi3
     public static final String CHANNEL_GROUP_STATUS = "status";
     public static final String CHANNEL_STATUS_EVENTTYPE = "lastEvent";
@@ -339,6 +386,7 @@ public class ShellyBindingConstants {
     public static final int DIGITS_VAR = 2;
     public static final int DIGITS_KWH = 3;
     public static final int DIGITS_VOLT = 2;
+    public static final int DIGITS_VOLT_PRECISE = 3;
     public static final int DIGITS_AMPERE = 3;
     public static final int DIGITS_FREQUENCY = 2;
     public static final int DIGITS_TEMP = 1;

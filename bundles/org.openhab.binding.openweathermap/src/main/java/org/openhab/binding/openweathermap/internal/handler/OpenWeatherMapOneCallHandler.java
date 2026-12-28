@@ -41,7 +41,6 @@ import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
-import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.binding.builder.ThingBuilder;
 import org.openhab.core.types.State;
@@ -102,25 +101,25 @@ public class OpenWeatherMapOneCallHandler extends AbstractOpenWeatherMapHandler 
         boolean configValid = true;
         int newForecastMinutes = config.forecastMinutes;
         if (newForecastMinutes < 0 || newForecastMinutes > 60) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                     "@text/offline.conf-error-not-supported-onecall-number-of-minutes");
             configValid = false;
         }
         int newForecastHours = config.forecastHours;
         if (newForecastHours < 0 || newForecastHours > 48) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                     "@text/offline.conf-error-not-supported-onecall-number-of-hours");
             configValid = false;
         }
         int newForecastDays = config.forecastDays;
         if (newForecastDays < 0 || newForecastDays > 8) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                     "@text/offline.conf-error-not-supported-onecall-number-of-days");
             configValid = false;
         }
         int newNumberOfAlerts = config.numberOfAlerts;
         if (newNumberOfAlerts < 0) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                     "@text/offline.conf-error-not-supported-onecall-number-of-alerts");
             configValid = false;
         }
@@ -442,7 +441,8 @@ public class OpenWeatherMapOneCallHandler extends AbstractOpenWeatherMapHandler 
             logger.debug("Channel `{}` of group '{}' is no supported time-series channel.", channelId, channelGroupId);
             return;
         }
-        if (localWeatherData != null && !localWeatherData.getMinutely().isEmpty()) {
+        if (localWeatherData != null && localWeatherData.getMinutely() != null
+                && !localWeatherData.getMinutely().isEmpty()) {
             List<org.openhab.binding.openweathermap.internal.dto.onecall.Minutely> forecastData = localWeatherData
                     .getMinutely();
             TimeSeries timeSeries = new TimeSeries(REPLACE);
@@ -483,7 +483,8 @@ public class OpenWeatherMapOneCallHandler extends AbstractOpenWeatherMapHandler 
             return;
         }
         OpenWeatherMapOneCallAPIData localWeatherData = weatherData;
-        if (localWeatherData != null && localWeatherData.getHourly().size() > count) {
+        if (localWeatherData != null && localWeatherData.getHourly() != null
+                && localWeatherData.getHourly().size() > count) {
             org.openhab.binding.openweathermap.internal.dto.onecall.Hourly forecastData = localWeatherData.getHourly()
                     .get(count);
             State state = getHourlyForecastState(channelId, forecastData, localWeatherData);
@@ -507,7 +508,8 @@ public class OpenWeatherMapOneCallHandler extends AbstractOpenWeatherMapHandler 
             return;
         }
         OpenWeatherMapOneCallAPIData localWeatherData = weatherData;
-        if (localWeatherData != null && !localWeatherData.getHourly().isEmpty()) {
+        if (localWeatherData != null && localWeatherData.getHourly() != null
+                && !localWeatherData.getHourly().isEmpty()) {
             List<org.openhab.binding.openweathermap.internal.dto.onecall.Hourly> forecastData = localWeatherData
                     .getHourly();
             TimeSeries timeSeries = new TimeSeries(REPLACE);
@@ -622,7 +624,8 @@ public class OpenWeatherMapOneCallHandler extends AbstractOpenWeatherMapHandler 
             return;
         }
         OpenWeatherMapOneCallAPIData localWeatherData = weatherData;
-        if (localWeatherData != null && localWeatherData.getDaily().size() > count) {
+        if (localWeatherData != null && localWeatherData.getDaily() != null
+                && localWeatherData.getDaily().size() > count) {
             org.openhab.binding.openweathermap.internal.dto.onecall.Daily forecastData = localWeatherData.getDaily()
                     .get(count);
             State state = getDailyForecastState(channelId, forecastData, localWeatherData);
@@ -641,7 +644,7 @@ public class OpenWeatherMapOneCallHandler extends AbstractOpenWeatherMapHandler 
             return;
         }
         OpenWeatherMapOneCallAPIData localWeatherData = weatherData;
-        if (localWeatherData != null && !localWeatherData.getDaily().isEmpty()) {
+        if (localWeatherData != null && localWeatherData.getDaily() != null && !localWeatherData.getDaily().isEmpty()) {
             List<org.openhab.binding.openweathermap.internal.dto.onecall.Daily> forecastData = localWeatherData
                     .getDaily();
             TimeSeries timeSeries = new TimeSeries(REPLACE);

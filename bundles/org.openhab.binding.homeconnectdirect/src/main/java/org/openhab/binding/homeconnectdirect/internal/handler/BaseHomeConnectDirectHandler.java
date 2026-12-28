@@ -189,14 +189,14 @@ public class BaseHomeConnectDirectHandler extends BaseThingHandler implements We
 
         // check thing configuration
         if (StringUtils.isBlank(configuration.address) || StringUtils.isBlank(configuration.haId)) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.config-error");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.config-error");
             return;
         }
 
         // check and get appliance profile
         var profile = applianceProfileService.getProfile(configuration.haId);
         if (profile == null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_PENDING, "@text/offline.profile-pending");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.profile-pending");
             return;
         }
 
@@ -216,7 +216,7 @@ public class BaseHomeConnectDirectHandler extends BaseThingHandler implements We
                         featureMappingService.getFeatureMapping());
                 this.featureMappingService = featureMappingService;
             } catch (ParseException e) {
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+                updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                         "@text/offline.profile-parse-error [\"" + e.getMessage() + "\"]");
                 scheduleReconnect();
                 return;
@@ -224,6 +224,12 @@ public class BaseHomeConnectDirectHandler extends BaseThingHandler implements We
 
             initializeAllStates();
             initializeStarted();
+
+            var previousWebSocketClientService = this.webSocketClientService;
+            if (previousWebSocketClientService != null) {
+                this.webSocketClientService = null;
+                previousWebSocketClientService.dispose();
+            }
 
             try {
                 if (profile.credentials() instanceof AesCredentials(String key, String iv)) {
@@ -241,11 +247,11 @@ public class BaseHomeConnectDirectHandler extends BaseThingHandler implements We
                         webSocketClientService.connect();
                     } catch (Error e) {
                         if (isUnsatisfiedLinkError(e) && isLinux()) {
-                            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.DISABLED,
+                            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                                     "@text/offline.tls-unsupported-glibc [\"" + getOSName() + "\", \"" + getOSArch()
                                             + "\", \"" + CONSCRYPT_REQUIRED_GLIBC_MIN_VERSION + "\"]");
                         } else {
-                            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.DISABLED,
+                            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                                     "@text/offline.tls-unsupported [\"" + getOSName() + "\", \"" + getOSArch() + "\"]");
                         }
                         logger.error("Could not initialize {}!", WebSocketTlsConscryptClientService.class.getName(), e);
@@ -259,7 +265,6 @@ public class BaseHomeConnectDirectHandler extends BaseThingHandler implements We
             }
             initializeFinished();
         });
-
     }
 
     protected void initializeStarted() {
@@ -328,8 +333,7 @@ public class BaseHomeConnectDirectHandler extends BaseThingHandler implements We
                 sendBooleanCommandIfAllowed(PAUSE_PROGRAM_KEY);
             } else if (COMMAND_RESUME.equalsIgnoreCase(command.toFullString())) {
                 sendBooleanCommandIfAllowed(RESUME_PROGRAM_KEY);
-            } else if (COMMAND_STOP.equalsIgnoreCase(command.toFullString())
-                    && isStopProgramCommandSupported()) {
+            } else if (COMMAND_STOP.equalsIgnoreCase(command.toFullString()) && isStopProgramCommandSupported()) {
                 sendBooleanCommandIfAllowed(ABORT_PROGRAM_KEY);
             }
         } else if (CHANNEL_SELECTED_PROGRAM.equals(channelUID.getId()) && command instanceof StringType) {

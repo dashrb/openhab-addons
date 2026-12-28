@@ -21,6 +21,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import javax.measure.MetricPrefix;
@@ -30,13 +31,11 @@ import javax.measure.quantity.Pressure;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.shelly.internal.api.ShellyApiException;
-import org.openhab.binding.shelly.internal.api.ShellyApiLightUtil;
 import org.openhab.binding.shelly.internal.api.ShellyDeviceProfile;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellyRollerStatus;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellySettingsDimmer;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellySettingsEMeter;
-import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellySettingsLight;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellySettingsMeter;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellySettingsRelay;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellySettingsStatus;
@@ -54,7 +53,15 @@ import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellyStatusSe
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellyStatusSensor.ShellyExtVoltage;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellyStatusSensor.ShellyExtVoltage.ShellyShortVoltage;
 import org.openhab.binding.shelly.internal.api1.Shelly1ApiJsonDTO.ShellyThermnostat;
-import org.openhab.binding.shelly.internal.api2.Shelly2ApiJsonDTO.Shelly2DeviceStatusLora;
+import org.openhab.binding.shelly.internal.api2.dto.ShellyLightJsonDTO.Shelly2DeviceStatusLight;
+import org.openhab.binding.shelly.internal.api2.dto.ShellyLightJsonDTO.Shelly2RGBCCTStatus;
+import org.openhab.binding.shelly.internal.api2.dto.ShellyLightJsonDTO.Shelly2RGBWStatus;
+import org.openhab.binding.shelly.internal.api2.dto.ShellyLoraJsonDTO.Shelly2DeviceStatusLora;
+import org.openhab.binding.shelly.internal.handler.LightModelAccessor.LightModels;
+import org.openhab.binding.shelly.internal.handler.ShellyLightModel.Mode;
+import org.openhab.binding.shelly.internal.handler.component.ShellyComponentBattery;
+import org.openhab.binding.shelly.internal.handler.component.ShellyComponentMedia;
+import org.openhab.binding.shelly.internal.handler.component.ShellyComponentThermostat;
 import org.openhab.binding.shelly.internal.provider.ShellyChannelDefinitions;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
@@ -98,6 +105,9 @@ public class ShellyComponents {
             thingHandler.updateThingChannels(Map.of(),
                     ShellyChannelDefinitions.createLoraChannels(thingHandler.getThing(), profile));
             reconcileLoraChannels(thingHandler, profile);
+
+            updateDeviceUtilization(thingHandler, status);
+            updateRestartRequired(thingHandler, status);
         }
 
         thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_FIRMWARE, getStringType(profile.fwVersion));
@@ -108,9 +118,11 @@ public class ShellyComponents {
             thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_UPTIME,
                     toQuantityType((double) getLong(status.uptime), DIGITS_NONE, Units.SECOND));
         }
+        updateWakeupPeriod(thingHandler);
 
-        Integer rssi = getInteger(status.wifiSta.rssi);
-        thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_RSSI, mapSignalStrength(rssi));
+        Integer rssi = status.wifiSta.rssi;
+        thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_RSSI,
+                rssi != null ? mapSignalStrength(rssi) : UnDefType.UNDEF);
         if (status.tmp != null && getBool(status.tmp.isValid) && !thingHandler.getProfile().isSensor
                 && status.tmp.tC != SHELLY_API_INVTEMP) {
             thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_ITEMP,
@@ -129,8 +141,85 @@ public class ShellyComponents {
             thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_CALIBRATED,
                     getOnOff(profile.settings.calibrated));
         }
+        ShellyComponentThermostat.updateChannels(thingHandler, status);
+        ShellyComponentMedia.updateChannels(thingHandler, status);
 
         return false; // device status never triggers update
+    }
+
+    public static void updateWakeupPeriod(ShellyThingInterface thingHandler) {
+        int wakeupPeriod = thingHandler.getProfile().wakeupPeriod;
+        thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_WAKEUP_PERIOD,
+                wakeupPeriod > 0 ? toQuantityType((double) wakeupPeriod, DIGITS_NONE, Units.SECOND) : UnDefType.UNDEF);
+    }
+
+    /**
+     * Publish the utilization values reported by the device (Gen2+ only). Called from the status poll and for
+     * NotifyFullStatus pushes, because a sleeping device can't be polled.
+     *
+     * @param thingHandler Thing Handler instance
+     * @param status Status message
+     */
+    public static void updateDeviceUtilization(ShellyThingInterface thingHandler, ShellySettingsStatus status) {
+        if (status.ramTotal == null) {
+            return; // not reported yet, the device provides all utilization values together
+        }
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_TOTALMEM,
+                toQuantityType(status.ramTotal.doubleValue(), Units.BYTE));
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_FREEMEM,
+                toQuantityType(status.ramFree.doubleValue(), Units.BYTE));
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_TOTALFS,
+                toQuantityType(status.fsSize.doubleValue(), Units.BYTE));
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_FREEFS,
+                toQuantityType(status.fsFree.doubleValue(), Units.BYTE));
+    }
+
+    /**
+     * Publish the restart-required flag of the device (Gen2+ only). A NotifyStatus delta can report it on its own, so
+     * it is handled independently of the utilization values.
+     *
+     * @param thingHandler Thing Handler instance
+     * @param status Status message
+     */
+    public static void updateRestartRequired(ShellyThingInterface thingHandler, ShellySettingsStatus status) {
+        if (status.restartRequired != null) {
+            thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_RESTARTREQ,
+                    getOnOff(status.restartRequired));
+        }
+    }
+
+    /**
+     * Publish the binding-computed health diagnostics (Gen2+ only): restart/error counters, the last alarm and the
+     * maximum internal temperature measured since the Thing was initialized.
+     *
+     * @param thingHandler Thing Handler instance
+     * @param stats the handler's running statistics
+     */
+    public static void updateDiagnosticsStats(ShellyThingInterface thingHandler, ShellyDeviceStats stats) {
+        ShellyDeviceProfile profile = thingHandler.getProfile();
+        if (!profile.isGen2 || profile.isBlu) {
+            return;
+        }
+
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_RESTARTS, getDecimal(stats.restarts.get()));
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_TIMEOUTERRORS,
+                getDecimal(stats.timeoutErrors.get()));
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_ALARMS, getDecimal(stats.alarms.get()));
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_PROTOCOLERRORS,
+                getDecimal(stats.protocolErrors.get()));
+
+        // Resetting stats doesn't reset linked Item states, so unset values have to be published as UNDEF
+        ShellyDeviceStats.ShellyDeviceAlarm lastAlarm = stats.lastAlarm.get();
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_LASTALARM,
+                lastAlarm != null
+                        ? getStringType(lastAlarm.message() + " (" + convertTimestamp(lastAlarm.timeStamp()) + ")")
+                        : UnDefType.UNDEF);
+
+        int maxTemp = stats.maxInternalTemp.get();
+        thingHandler.updateChannel(CHANNEL_GROUP_DIAG, CHANNEL_DIAG_MAXITEMP,
+                maxTemp != ShellyDeviceStats.MAX_INTERNAL_TEMP_UNSET
+                        ? toQuantityType((double) maxTemp, DIGITS_TEMP, SIUnits.CELSIUS)
+                        : UnDefType.UNDEF);
     }
 
     public static boolean updateRelay(ShellyBaseHandler thingHandler, ShellySettingsStatus status, int id) {
@@ -332,7 +421,7 @@ public class ShellyComponents {
             // Always create channels regardless of data validity — Gen2 first WS push may lack emdata
             if (createChannels) {
                 thingHandler.updateChannelDefinitions(ShellyChannelDefinitions
-                        .createEMeterChannels(thingHandler.getThing(), profile, emeter, groupName));
+                        .createEMeterChannels(thingHandler.getThing(), profile, emeter, m, groupName));
             }
             if (getBool(emeter.isValid)) {
                 if (emeter.power != null) {
@@ -802,23 +891,15 @@ public class ShellyComponents {
                 updated |= thingHandler.updateChannel(CHANNEL_GROUP_DEV_STATUS, CHANNEL_DEVST_CHARGER,
                         getOnOff(charger));
             }
-            if (sdata.bat != null) { // no update for Sense
-                if (sdata.bat.value != null) {
-                    updated |= thingHandler.updateChannel(CHANNEL_GROUP_BATTERY, CHANNEL_SENSOR_BAT_LEVEL,
-                            toQuantityType(getDouble(sdata.bat.value), 0, Units.PERCENT));
-                }
-
-                int lowBattery = thingHandler.getThingConfig().getLowBattery();
-                Boolean batteryLowFlag = sdata.bat.batteryLow;
-                boolean isLow = batteryLowFlag != null ? batteryLowFlag.booleanValue()
-                        : (sdata.bat.value != null && !charger && getDouble(sdata.bat.value) < lowBattery);
-                boolean changed = thingHandler.updateChannel(CHANNEL_GROUP_BATTERY, CHANNEL_SENSOR_BAT_LOW,
-                        getOnOff(isLow));
-                updated |= changed;
-                if (changed && isLow) {
-                    thingHandler.postEvent(ALARM_TYPE_LOW_BATTERY, false);
-                }
+            if (sdata.capacitorVoltage != null) {
+                updated |= thingHandler.updateChannel(CHANNEL_GROUP_BATTERY, CHANNEL_SENSOR_CAPACITOR_VOLTAGE,
+                        toQuantityType(getDouble(sdata.capacitorVoltage), DIGITS_VOLT_PRECISE, Units.VOLT));
             }
+            ShellyStatusSensor.ShellySensorBat bat = sdata.bat;
+            if (bat != null) { // no update for Sense
+                updated |= ShellyComponentBattery.updateChannels(thingHandler, CHANNEL_GROUP_BATTERY, bat, charger);
+            }
+            updated |= ShellyComponentBattery.updateExtChannels(thingHandler, sdata);
 
             if (sdata.motion != null) { // Shelly Sense
                 updated |= thingHandler.updateChannel(CHANNEL_GROUP_SENSOR, CHANNEL_SENSOR_MOTION,
@@ -897,75 +978,169 @@ public class ShellyComponents {
         return updated;
     }
 
-    public static boolean updateRGBW(ShellyThingInterface thingHandler, ShellySettingsStatus orgStatus)
+    /**
+     * Process {@link Shelly2RGBWStatus} notification rgb, white, brightness (gain), and on-off fields.
+     */
+    public static boolean updateRGBW(Shelly2RGBWStatus value, ShellyThingInterface thingHandler)
             throws ShellyApiException {
-        boolean updated = false;
-        ShellyDeviceProfile profile = thingHandler.getProfile();
-        // RGBW2 (incl. hybrid Pro/Plus RGBWW-PM) always reports its color component at index 0; Duo/Multicolor
-        // Bulb G3 share the same slot 0 but only while actually operating in RGB/color mode
-        if (profile.isRGBW2 || (profile.isDuo && profile.inColor)) {
-            if (!thingHandler.areChannelsCreated()) {
-                return false;
-            }
-            ShellySettingsLight light = orgStatus.lights.get(0);
-            if (light.red == null) {
-                return false; // partial NotifyStatus without rgb, nothing to push
-            }
-            ShellyColorUtils col = new ShellyColorUtils();
-            col.setRGBW(getInteger(light.red), getInteger(light.green), getInteger(light.blue),
-                    getInteger(light.white));
-            updated |= thingHandler.updateChannel(CHANNEL_GROUP_COLOR_CONTROL, CHANNEL_COLOR_RED, col.percentRed);
-            updated |= thingHandler.updateChannel(CHANNEL_GROUP_COLOR_CONTROL, CHANNEL_COLOR_GREEN, col.percentGreen);
-            updated |= thingHandler.updateChannel(CHANNEL_GROUP_COLOR_CONTROL, CHANNEL_COLOR_BLUE, col.percentBlue);
-            updated |= thingHandler.updateChannel(CHANNEL_GROUP_COLOR_CONTROL, CHANNEL_COLOR_WHITE, col.percentWhite);
-            updated |= thingHandler.updateChannel(CHANNEL_GROUP_COLOR_CONTROL, CHANNEL_COLOR_PICKER, col.toHSB());
+        if (!thingHandler.areChannelsCreated()) {
+            return false;
+        }
 
+        if (!(thingHandler instanceof LightModelAccessor accessor)) {
+            return false;
+        }
+
+        if (value.id == null) {
+            return false;
+        }
+        int idx = Objects.requireNonNull(value.id);
+
+        boolean updated = false;
+        try (LightModels lightModels = accessor.acquire()) {
+
+            ShellyLightModel model = lightModels.getByApiLightIndex(idx);
+            if (model == null) {
+                throw new ShellyApiException("updateRGBW() failed: index:%d model missing".formatted(idx));
+            }
+
+            Integer[] rgb = value.rgb;
+            int[] rgbx = model.getRGBX();
+            boolean colorUpdated = false;
+            if (rgb != null && rgb.length >= 3) {
+                rgbx[0] = rgb[0];
+                rgbx[1] = rgb[1];
+                rgbx[2] = rgb[2];
+                colorUpdated = true;
+            }
+            if (value.white != null && rgbx.length >= 4) {
+                rgbx[3] = Objects.requireNonNull(value.white);
+                colorUpdated = true;
+            }
+            if (colorUpdated) {
+                model.setRGBX(rgbx);
+                updated = true;
+            }
+
+            if (value.brightness != null) {
+                model.setGain(Objects.requireNonNull(value.brightness).intValue());
+                updated = true;
+            }
+
+            if (value.output != null) {
+                model.setOnOff(Objects.requireNonNull(value.output));
+                updated = true;
+            }
         }
         return updated;
     }
 
-    public static boolean updateLightMode(ShellyThingInterface thingHandler, ShellySettingsStatus orgStatus)
+    /**
+     * Process {@link Shelly2RGBCCTStatus} notification color or color temp fields (depending on the mode),
+     * gain/brightness fields (depending on the mode), and on-off.
+     */
+    public static boolean updateRGBCCT(Shelly2RGBCCTStatus value, ShellyThingInterface thingHandler)
             throws ShellyApiException {
+        if (!thingHandler.areChannelsCreated()) {
+            return false;
+        }
+
+        if (!(thingHandler instanceof LightModelAccessor accessor)) {
+            return false;
+        }
+
+        if (value.id == null) {
+            return false;
+        }
+        int idx = Objects.requireNonNull(value.id);
+
         boolean updated = false;
-        ShellyDeviceProfile profile = thingHandler.getProfile();
-        // RGBW2 (incl. hybrid Pro/Plus RGBWW-PM) always has CCT/Light components to cover here; Duo/Multicolor
-        // Bulb G3 share slot 0, which hasColorTag() below skips while they're actually in color mode
-        if (profile.isRGBW2 || profile.isDuo) {
-            if (!thingHandler.areChannelsCreated()) {
-                return false;
+        try (LightModels lightModels = accessor.acquire()) {
+
+            ShellyLightModel model = lightModels.getByApiLightIndex(idx);
+            if (model == null) {
+                throw new ShellyApiException("updateRGBCCT() failed: index:%d model missing".formatted(idx));
             }
-            boolean gen3Bulb = profile.isDuo && profile.isGen2;
-            List<ShellySettingsLight> lights = orgStatus.lights;
-            for (int i = 0; i < lights.size(); i++) {
-                String groupName = ShellyApiLightUtil.buildWhiteGroupName(profile, i);
-                if (profile.hasColorTag(i)) {
-                    // color component is handled by updateRGBW(); this loop only covers CCT/Light components
-                    // (a hybrid profile's secondary component(s), or all of them for a plain white-mode RGBW2)
-                    if (gen3Bulb) {
-                        // the shared LEDs are in RGB mode, the last reported color temperature no longer applies
-                        updated |= thingHandler.updateChannel(groupName, CHANNEL_COLOR_TEMP, UnDefType.UNDEF);
-                    }
-                    continue;
-                }
-                ShellySettingsLight light = lights.get(i);
-                if (gen3Bulb && (light.ison == null || light.brightness == null)) {
-                    continue; // partial NotifyStatus before the first full status, nothing to push yet
-                }
-                OnOffType power = getOnOff(light.ison);
-                updated |= thingHandler.updateChannel(groupName, CHANNEL_BRIGHTNESS + "$Value",
-                        toQuantityType(power == OnOffType.ON ? (double) getInteger(light.brightness) : 0.0, DIGITS_NONE,
-                                Units.PERCENT));
-                if (light.temp != null) {
-                    if (gen3Bulb) {
-                        updated |= thingHandler.updateChannel(groupName, CHANNEL_COLOR_TEMP,
-                                toQuantityType(light.temp, Units.KELVIN));
-                    } else {
-                        ShellyColorUtils col = new ShellyColorUtils();
-                        col.setMinMaxTemp(profile.getMinTemp(i), profile.getMaxTemp(i));
-                        col.setTemp(getInteger(light.temp));
-                        updated |= thingHandler.updateChannel(groupName, CHANNEL_COLOR_TEMP, col.percentTemp);
-                    }
-                }
+
+            Mode mode = Mode.from(value.mode);
+            if (mode != null) {
+                model.setMode(mode);
+                updated = true;
+            } else {
+                mode = model.getMode();
+            }
+
+            Integer[] rgb = value.rgb;
+            if (Mode.COLOR == mode && rgb != null && rgb.length >= 3) {
+                int[] rgbx = new int[] { rgb[0], rgb[1], rgb[2] };
+                model.setRGBX(rgbx);
+                updated = true;
+            }
+
+            if (Mode.COLOR == mode && value.brightness != null) {
+                model.setGain(Objects.requireNonNull(value.brightness).intValue());
+                updated = true;
+            }
+
+            if (Mode.WHITE == mode && value.ct != null) {
+                model.setColorTemp(Objects.requireNonNull(value.ct).doubleValue());
+                updated = true;
+            }
+
+            if (Mode.WHITE == mode && value.brightness != null) {
+                model.setBrightness(Objects.requireNonNull(value.brightness).intValue());
+                updated = true;
+            }
+
+            if (value.output != null) {
+                model.setOnOff(Objects.requireNonNull(value.output));
+                updated = true;
+            }
+        }
+        return updated;
+    }
+
+    /**
+     * Process {@link Shelly2DeviceStatusLight} notification brightness, color temp, and on-off fields.
+     * Note: although {@link Shelly2DeviceStatusLight} has an rgb field, it is only ever used for white/cct
+     * lights so that field is not processed.
+     */
+    public static boolean updateLightMode(Shelly2DeviceStatusLight value, ShellyThingInterface thingHandler)
+            throws ShellyApiException {
+        if (!thingHandler.areChannelsCreated()) {
+            return false;
+        }
+
+        if (!(thingHandler instanceof LightModelAccessor accessor)) {
+            return false;
+        }
+
+        if (value.id == null) {
+            return false;
+        }
+        int idx = Objects.requireNonNull(value.id);
+
+        boolean updated = false;
+        try (LightModels lightModels = accessor.acquire()) {
+
+            ShellyLightModel model = lightModels.getByApiLightIndex(idx);
+            if (model == null) {
+                throw new ShellyApiException("updateLightMode() failed: index:%d model missing".formatted(idx));
+            }
+
+            if (value.ct != null) {
+                model.setColorTemp(Objects.requireNonNull(value.ct).doubleValue());
+                updated = true;
+            }
+
+            if (value.brightness != null) {
+                model.setBrightness(Objects.requireNonNull(value.brightness).intValue());
+                updated = true;
+            }
+
+            if (value.output != null) {
+                model.setOnOff(Objects.requireNonNull(value.output));
+                updated = true;
             }
         }
         return updated;

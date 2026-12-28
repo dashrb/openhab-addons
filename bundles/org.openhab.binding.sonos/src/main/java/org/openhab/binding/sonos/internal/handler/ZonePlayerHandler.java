@@ -146,6 +146,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
     private static final String ACTION_GET_REMAINING_SLEEP_TIMER_DURATION = "GetRemainingSleepTimerDuration";
     private static final String ACTION_CONFIGURE_SLEEP_TIMER = "ConfigureSleepTimer";
 
+    private static final String ACTION_GET_VOLUME = "GetVolume";
     private static final String ACTION_SET_VOLUME = "SetVolume";
     private static final String ACTION_SET_MUTE = "SetMute";
     private static final String ACTION_SET_BASS = "SetBass";
@@ -168,6 +169,8 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
 
     private static final int HTTP_TIMEOUT = 5000;
 
+    private static final int UNANSWERED_POLLS_BEFORE_OFFLINE = 2;
+
     private final Logger logger = LoggerFactory.getLogger(ZonePlayerHandler.class);
 
     private final ThingRegistry localThingRegistry;
@@ -189,6 +192,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
 
     private @Nullable ScheduledFuture<?> pollingJob;
     private boolean modelLookedUp;
+    private int unansweredPolls;
     private @Nullable SonosZonePlayerState savedState;
 
     private Map<String, Boolean> subscriptionState = new HashMap<>();
@@ -237,6 +241,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
         configuration = getConfigAs(ZonePlayerConfiguration.class);
 
         modelLookedUp = false;
+        unansweredPolls = 0;
         ThingTypeUID modelThingTypeUID = lookUpModelThingType();
         if (modelThingTypeUID != null) {
             // we change the type, so we might need a different handler -> let's finish
@@ -249,8 +254,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
             service.registerParticipant(this);
             pollingJob = scheduler.scheduleWithFixedDelay(this::poll, 0, configuration.refresh, TimeUnit.SECONDS);
         } else {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "@text/offline.conf-error-missing-udn");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.conf-error-missing-udn");
             logger.debug("Cannot initalize the zoneplayer. UDN not set.");
         }
     }
@@ -267,7 +271,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
                 // If not, set the thing state to OFFLINE and wait for the next poll
                 if (!isUpnpDeviceRegistered()) {
                     logger.debug("UPnP device {} not yet registered", getUDN());
-                    updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                             "@text/offline.upnp-device-not-registered [\"" + getUDN() + "\"]");
                     synchronized (upnpLock) {
                         subscriptionState = new HashMap<>();
@@ -285,9 +289,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
                 }
 
                 // Check if the Sonos zone can be joined
-                // If not, set the thing state to OFFLINE and do nothing else
-                updatePlayerState();
-                if (getThing().getStatus() != ThingStatus.ONLINE) {
+                if (!updatePlayerState() || getThing().getStatus() != ThingStatus.ONLINE) {
                     return;
                 }
 
@@ -685,6 +687,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
                     break;
                 case "CurrentURI":
                     updateChannel(CURRENTTRANSPORTURI);
+                    takeGroupStateFromFollowedCoordinator(value);
                     break;
                 case "CurrentTrackURI":
                     updateChannel(CURRENTTRACKURI);
@@ -753,12 +756,50 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
                 try {
                     ZonePlayerHandler memberHandler = getHandlerByName(member);
                     if (ThingStatus.ONLINE.equals(memberHandler.getThing().getStatus())) {
-                        memberHandler.onValueReceived(variable, value, service);
+                        if (memberHandler.followsCoordinator(getUDN())) {
+                            memberHandler.onValueReceived(variable, value, service);
+                        } else {
+                            logger.debug("{} does not follow {}, {} not passed on", member, getUDN(), variable);
+                        }
                     }
                 } catch (IllegalStateException e) {
                     logger.debug("Cannot update channel for group member ({})", e.getMessage());
                 }
             }
+        }
+    }
+
+    /**
+     * Each player receives the group topology on its own, so a coordinator can still list a player
+     * that has already left. A player whose transport URI is not known yet counts as following.
+     */
+    private boolean followsCoordinator(String coordinatorUDN) {
+        String currentURI = getCurrentURI();
+        return currentURI == null || getUDN().equals(coordinatorUDN) || (GROUP_URI + coordinatorUDN).equals(currentURI);
+    }
+
+    private void takeGroupStateFromFollowedCoordinator(String currentURI) {
+        if (!currentURI.startsWith(GROUP_URI)) {
+            return;
+        }
+        try {
+            ZonePlayerHandler coordinator = getHandlerByName(currentURI.substring(GROUP_URI.length()));
+            if (!ThingStatus.ONLINE.equals(coordinator.getThing().getStatus())) {
+                return;
+            }
+            String transportState = coordinator.getTransportState();
+            if (transportState != null) {
+                onValueReceived("TransportState", transportState, SERVICE_AV_TRANSPORT);
+            }
+            String playMode = coordinator.getPlayMode();
+            if (playMode != null) {
+                onValueReceived("CurrentPlayMode", playMode, SERVICE_AV_TRANSPORT);
+            }
+            if (coordinator.getZoneGroupMembers().contains(getUDN())) {
+                coordinator.updateMediaInformation();
+            }
+        } catch (IllegalStateException e) {
+            logger.debug("Cannot take the group state from the coordinator ({})", e.getMessage());
         }
     }
 
@@ -1076,7 +1117,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
                 try {
                     ZonePlayerHandler memberHandler = getHandlerByName(member);
                     if (ThingStatus.ONLINE.equals(memberHandler.getThing().getStatus())
-                            && memberHandler.isLinked(channeldD)) {
+                            && memberHandler.followsCoordinator(getUDN()) && memberHandler.isLinked(channeldD)) {
                         memberHandler.updateState(channeldD, state);
                     }
                 } catch (IllegalStateException e) {
@@ -1127,7 +1168,7 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
             if (service.isRegistered(this)) {
                 for (String subscription : SERVICE_SUBSCRIPTIONS) {
                     Boolean state = subscriptionState.get(subscription);
-                    if (state == null || !state) {
+                    if ((state == null || !state) && !isRefusedByHomeTheaterSatellite(subscription)) {
                         logger.debug("{}: Subscribing to service {}...", getUDN(), subscription);
                         service.addSubscription(this, subscription, SUBSCRIPTION_DURATION);
                         subscriptionState.put(subscription, true);
@@ -1135,6 +1176,14 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
                 }
             }
         }
+    }
+
+    private boolean isRefusedByHomeTheaterSatellite(String subscription) {
+        return SERVICE_RENDERING_CONTROL.equals(subscription) && isHomeTheaterSatellite();
+    }
+
+    private boolean isHomeTheaterSatellite() {
+        return getZoneGroups().stream().anyMatch(group -> group.getSatellites().contains(getUDN()));
     }
 
     private void removeSubscription() {
@@ -1172,20 +1221,28 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
         return result;
     }
 
-    private void updatePlayerState() {
+    private boolean updatePlayerState() {
         if (!updateZoneInfo()) {
-            if (!ThingStatus.OFFLINE.equals(getThing().getStatus())) {
+            unansweredPolls++;
+            ThingStatus status = getThing().getStatus();
+            if (ThingStatus.ONLINE.equals(status) && unansweredPolls < UNANSWERED_POLLS_BEFORE_OFFLINE) {
+                logger.debug("Sonos player {} did not answer, waiting for the next poll", getUDN());
+            } else if (!ThingStatus.OFFLINE.equals(status)) {
                 logger.debug("Sonos player {} is not available in local network", getUDN());
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                         "@text/offline.not-available-on-network [\"" + getUDN() + "\"]");
                 synchronized (upnpLock) {
                     subscriptionState = new HashMap<>();
                 }
             }
-        } else if (!ThingStatus.ONLINE.equals(getThing().getStatus())) {
+            return false;
+        }
+        unansweredPolls = 0;
+        if (!ThingStatus.ONLINE.equals(getThing().getStatus())) {
             logger.debug("Sonos player {} has been found in local network", getUDN());
             updateStatus(ThingStatus.ONLINE);
         }
+        return true;
     }
 
     protected void updateCurrentZoneName() {
@@ -1315,14 +1372,15 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
                 ? currentTrack.getAlbumArtUri()
                 : "";
 
-        ZonePlayerHandler handlerForImageUpdate = null;
+        boolean albumArtChanged = false;
         for (String member : getZoneGroupMembers()) {
             try {
                 ZonePlayerHandler memberHandler = getHandlerByName(member);
-                if (ThingStatus.ONLINE.equals(memberHandler.getThing().getStatus())) {
+                if (ThingStatus.ONLINE.equals(memberHandler.getThing().getStatus())
+                        && memberHandler.followsCoordinator(getUDN())) {
                     if (memberHandler.isLinked(CURRENTALBUMART)
                             && hasValueChanged(albumArtURI, memberHandler.stateMap.get("CurrentAlbumArtURI"))) {
-                        handlerForImageUpdate = memberHandler;
+                        albumArtChanged = true;
                     }
                     memberHandler.onValueReceived("CurrentTuneInStationId", (stationID != null) ? stationID : "",
                             SERVICE_AV_TRANSPORT);
@@ -1346,8 +1404,8 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
                 logger.debug("Cannot update media data for group member ({})", e.getMessage());
             }
         }
-        if (mediaInfo.needsUpdate() && handlerForImageUpdate != null) {
-            handlerForImageUpdate.updateAlbumArtChannel(true);
+        if (mediaInfo.needsUpdate() && albumArtChanged) {
+            updateAlbumArtChannel(true);
         }
     }
 
@@ -1456,6 +1514,14 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
 
     public @Nullable String getVolume() {
         return stateMap.get("VolumeMaster");
+    }
+
+    /**
+     * Queries the master volume without populating the event cache, which satellites cannot keep up to date.
+     */
+    public @Nullable String getRefreshedVolume() {
+        return service.invokeAction(this, SERVICE_RENDERING_CONTROL, ACTION_GET_VOLUME,
+                Map.of("InstanceID", "0", "Channel", "Master")).get("CurrentVolume");
     }
 
     public boolean isOutputLevelFixed() {
@@ -2969,13 +3035,11 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
     }
 
     private void waitForTransportState(String state) throws InterruptedException {
-        if (getTransportState() != null) {
-            long start = System.currentTimeMillis();
-            while (!state.equals(getTransportState())) {
-                Thread.sleep(50);
-                if (System.currentTimeMillis() - start > (long) configuration.notificationTimeout * 1000) {
-                    break;
-                }
+        long start = System.currentTimeMillis();
+        while (!state.equals(getTransportState())) {
+            Thread.sleep(50);
+            if (System.currentTimeMillis() - start > (long) configuration.notificationTimeout * 1000) {
+                break;
             }
         }
     }
@@ -3353,7 +3417,10 @@ public class ZonePlayerHandler extends BaseThingHandler implements UpnpIOPartici
             }
         } else {
             logger.debug("UPnP device {} is absent (thing {})", getUDN(), getThing().getUID());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.OFFLINE.COMMUNICATION_ERROR);
+            updateStatus(ThingStatusDetail.OFFLINE.COMMUNICATION_ERROR);
+            synchronized (upnpLock) {
+                subscriptionState.clear();
+            }
         }
     }
 

@@ -29,9 +29,11 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.homeassistant.internal.ComponentChannel;
 import org.openhab.binding.homeassistant.internal.ComponentChannelType;
+import org.openhab.binding.homeassistant.internal.DiscoverComponents.ComponentIdentity;
 import org.openhab.binding.homeassistant.internal.HaID;
 import org.openhab.binding.homeassistant.internal.HomeAssistantBindingConstants;
 import org.openhab.binding.homeassistant.internal.HomeAssistantChannelTransformation;
+import org.openhab.binding.homeassistant.internal.HomeAssistantPayloadCodec;
 import org.openhab.binding.homeassistant.internal.HomeAssistantPythonBridge;
 import org.openhab.binding.homeassistant.internal.component.ComponentFactory.ComponentContext;
 import org.openhab.binding.homeassistant.internal.config.dto.AbstractComponentConfiguration;
@@ -66,6 +68,7 @@ import org.openhab.core.types.StateDescription;
  * It has a name and consists of multiple channels.
  *
  * @author David Graeff - Initial contribution
+ * @author Cody Cutrer - Resolve normalized component ID collisions
  * @param <C> Config class derived from {@link AbstractComponentConfiguration}
  */
 @NonNullByDefault
@@ -114,11 +117,13 @@ public abstract class AbstractComponent<C extends AbstractComponentConfiguration
     // Used to determine if a component has changed.
     protected final int configHash;
     protected final C config;
+    private final HomeAssistantPayloadCodec payloadCodec;
 
     protected boolean configSeen;
     protected final String uniqueId;
     protected @Nullable String groupId;
     protected String componentId;
+    private final String defaultComponentId;
 
     /**
      * Creates component based on generic configuration and component configuration type.
@@ -142,17 +147,30 @@ public abstract class AbstractComponent<C extends AbstractComponentConfiguration
         this.componentContext = componentContext;
 
         this.config = config;
+        this.payloadCodec = new HomeAssistantPayloadCodec(getPython(), config.getEncoding());
         this.configHash = componentContext.getConfigJSON().hashCode();
 
         // try for a simple component/group ID first; if there are conflicts
         // (components of different types, but the same object id)
         // we'll resolve them later
         HaID haID = componentContext.getHaID();
-        groupId = componentId = haID.objectID.replace('-', '_');
+        defaultComponentId = haID.objectID.replaceAll("[^\\w]", "_");
+        groupId = componentId = defaultComponentId;
         uniqueId = haID.component + "_" + haID.getGroupId(config.getUniqueId());
 
         this.configSeen = false;
+    }
 
+    public List<String> getAvailabilityTopics() {
+        List<Availability> availabilities = config.getAvailability();
+        if (availabilities != null) {
+            return availabilities.stream().map(Availability::getTopic).toList();
+        }
+        String topic = config.getAvailabilityTopic();
+        return topic == null ? List.of() : List.of(topic);
+    }
+
+    public void registerAvailabilityTopics() {
         final List<Availability> availabilities = config.getAvailability();
         if (availabilities != null) {
             String mode = config.getAvailabilityMode();
@@ -171,7 +189,8 @@ public abstract class AbstractComponent<C extends AbstractComponentConfiguration
                             false);
                 }
                 componentContext.getTracker().addAvailabilityTopic(availability.getTopic(),
-                        availability.getPayloadAvailable(), availability.getPayloadNotAvailable(), transformation);
+                        availability.getPayloadAvailable(), availability.getPayloadNotAvailable(), transformation,
+                        payloadCodec);
             }
         } else {
             String availabilityTopic = this.config.getAvailabilityTopic();
@@ -183,7 +202,7 @@ public abstract class AbstractComponent<C extends AbstractComponentConfiguration
                             false);
                 }
                 componentContext.getTracker().addAvailabilityTopic(availabilityTopic, this.config.getPayloadAvailable(),
-                        this.config.getPayloadNotAvailable(), transformation);
+                        this.config.getPayloadNotAvailable(), transformation, payloadCodec);
             }
         }
     }
@@ -203,8 +222,12 @@ public abstract class AbstractComponent<C extends AbstractComponentConfiguration
     }
 
     protected void finalizeChannels() {
+        finalizeChannels(false);
+    }
+
+    protected void finalizeChannels(boolean keepGroup) {
         addJsonAttributesChannel();
-        if (channels.size() == 1) {
+        if (!keepGroup && channels.size() == 1) {
             groupId = null;
             channels.values().forEach(c -> c.resetUID(buildChannelUID(componentId), getName()));
         }
@@ -217,15 +240,17 @@ public abstract class AbstractComponent<C extends AbstractComponentConfiguration
         }
     }
 
-    public void resolveConflict() {
-        HaID haID = componentContext.getHaID();
-        if (channels.size() == 1) {
-            componentId = componentId + "_" + haID.component;
-            channels.values().forEach(c -> c.resetUID(buildChannelUID(componentId)));
-        } else {
-            groupId = componentId = componentId + "_" + haID.component;
-            channels.values().forEach(c -> c.resetUID(buildChannelUID(c.getChannel().getUID().getIdWithoutGroup())));
+    public String getDefaultComponentId() {
+        return defaultComponentId;
+    }
+
+    public void setComponentId(String componentId) {
+        this.componentId = componentId;
+        if (groupId != null) {
+            groupId = componentId;
         }
+        channels.values().forEach(c -> c.resetUID(
+                buildChannelUID(groupId == null ? componentId : c.getChannel().getUID().getIdWithoutGroup())));
     }
 
     protected ComponentChannel.Builder buildChannel(String channelID, ComponentChannelType channelType,
@@ -396,6 +421,10 @@ public abstract class AbstractComponent<C extends AbstractComponentConfiguration
         return groupId != null;
     }
 
+    public ComponentIdentity getDiscoveryIdentity() {
+        return new ComponentIdentity(componentContext.getDiscoveryTopic(), getHaID());
+    }
+
     public HaID getHaID() {
         return componentContext.getHaID();
     }
@@ -408,8 +437,16 @@ public abstract class AbstractComponent<C extends AbstractComponentConfiguration
         return config.isEnabledByDefault();
     }
 
+    public boolean isVisibleByDefault() {
+        return config.isVisibleByDefault();
+    }
+
     public HomeAssistantPythonBridge getPython() {
         return componentContext.getPython();
+    }
+
+    public HomeAssistantPayloadCodec getPayloadCodec() {
+        return payloadCodec;
     }
 
     public C getConfig() {

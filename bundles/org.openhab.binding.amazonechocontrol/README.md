@@ -116,7 +116,8 @@ But you can define any device listed in your Alexa app with the best matching ex
 You will find the required serial number in settings of the device in the Alexa app.
 Sonos speakers with built-in Alexa appear twice in the account: once as family `THIRD_PARTY_AVS_SONOS_BOOTLEG` for voice and text and once as family `THIRD_PARTY_AVS_MEDIA_DISPLAY` for playback state and player control.
 Sonos speakers without built-in Alexa have only the `THIRD_PARTY_AVS_MEDIA_DISPLAY` entry.
-The available serial numbers are listed on the account page of the binding at `http://<openhab>:8080/amazonechocontrol`; create one `echo` thing per entry you need.
+Both entries are discovered as `echo` things.
+The `deviceFamily` property tells them apart.
 
 ### Discover Smart Home Devices
 
@@ -136,6 +137,7 @@ See section _Smart Home Devices_ below for more information.
 | `activityRequestDelay`          | 10      | The number of seconds the binding waits between the voice command event and the history request. The minimum is 2 seconds. Amazon needs a moment to write a spoken command into the history.                     |
 | `activityRequestWindow`         | 120     | The number of seconds of voice history a request covers, counted backwards from the request time. When polling, it must be at least as large as the polling interval. The recommended minimum is 60 seconds.     |
 | `activityPollingInterval`       | 0       | The number of seconds between automatic voice history requests, for accounts without push events. 0 disables polling. Each poll is one request to Amazon; below 60 seconds risks rate limiting.                  |
+| `userAgent`                     | (empty) | The User-Agent header sent with requests to the Alexa API. If left empty, the built-in default is used. Set it only if Amazon starts to refuse requests with the default.                                        |
 
 ### Channels
 

@@ -36,6 +36,9 @@ import com.google.gson.JsonObject;
 @NonNullByDefault
 public class FreeAtHomeDeviceChannel {
 
+    private static final int STATE_INDICATION_ECO_MODE_BIT = 0x04;
+    private static final int PAIRING_ID_SCENE_CONTROL = 4;
+
     private final Logger logger = LoggerFactory.getLogger(FreeAtHomeDeviceChannel.class);
 
     private String channelLabel = "";
@@ -43,6 +46,7 @@ public class FreeAtHomeDeviceChannel {
     private String channelFunctionID = "";
 
     private List<FreeAtHomeDatapointGroup> datapointGroups = new ArrayList<>();
+    private @Nullable FreeAtHomeDatapoint sceneInput;
 
     public boolean createChannelFromJson(String deviceLabel, String channelId, JsonObject jsonObjectOfChannels,
             boolean isScene, boolean isRule) {
@@ -180,8 +184,12 @@ public class FreeAtHomeDeviceChannel {
                 addDatapointGroup(newDatapointGroup);
 
                 newDatapointGroup = new FreeAtHomeDatapointGroup();
-                newDatapointGroup.addDatapointToGroup(DatapointDirection.OUTPUT, 68, channelId, channelObject);
                 newDatapointGroup.addDatapointToGroup(DatapointDirection.INPUT, 58, channelId, channelObject);
+                if (!newDatapointGroup.addDatapointToGroup(DatapointDirection.OUTPUT, 68, channelId, channelObject)
+                        && newDatapointGroup.getInputDatapoint() != null) {
+                    newDatapointGroup.addMaskedOutputToGroup(54, STATE_INDICATION_ECO_MODE_BIT, channelId,
+                            channelObject);
+                }
                 addDatapointGroup(newDatapointGroup);
 
                 newDatapointGroup = new FreeAtHomeDatapointGroup();
@@ -261,7 +269,7 @@ public class FreeAtHomeDeviceChannel {
                 logger.debug("Door ring sensor channel - Channel FID: 0x{}", channelFunctionID);
 
                 FreeAtHomeDatapointGroup newDatapointGroup = new FreeAtHomeDatapointGroup();
-                newDatapointGroup.addDatapointToGroup(DatapointDirection.OUTPUT, 2, channelId, channelObject);
+                newDatapointGroup.addEventOutputToGroup(2, channelId, channelObject);
 
                 addDatapointGroup(newDatapointGroup);
 
@@ -281,7 +289,9 @@ public class FreeAtHomeDeviceChannel {
                 break;
             }
             case FID_DIMMING_ACTUATOR_FLEX:
-            case FID_DIMMING_ACTUATOR: {
+            case FID_DIMMING_ACTUATOR:
+            case FID_RGB_W_ACTUATOR:
+            case FID_COLORTEMPERATURE_ACTUATOR: {
                 this.channelId = channelId;
 
                 logger.debug("Dimming actuator channel - Channel FID: 0x{}", channelFunctionID);
@@ -295,6 +305,12 @@ public class FreeAtHomeDeviceChannel {
                 newDatapointGroup = new FreeAtHomeDatapointGroup();
                 newDatapointGroup.addDatapointToGroup(DatapointDirection.OUTPUT, 256, channelId, channelObject);
                 newDatapointGroup.addDatapointToGroup(DatapointDirection.INPUT, 1, channelId, channelObject);
+
+                addDatapointGroup(newDatapointGroup);
+
+                newDatapointGroup = new FreeAtHomeDatapointGroup();
+                newDatapointGroup.addDatapointToGroup(DatapointDirection.OUTPUT, 280, channelId, channelObject);
+                newDatapointGroup.addDatapointToGroup(DatapointDirection.INPUT, 22, channelId, channelObject);
 
                 addDatapointGroup(newDatapointGroup);
 
@@ -613,6 +629,20 @@ public class FreeAtHomeDeviceChannel {
         for (FreeAtHomeDatapointGroup localDatapointGroup : datapointGroups) {
             localDatapointGroup.applyChangesForVirtualDevice();
         }
+    }
+
+    void detectSceneInput(JsonObject channelObject) {
+        FreeAtHomeDatapoint datapoint = new FreeAtHomeDatapoint();
+
+        if (channelObject.has("inputs") && datapoint.searchForDatapoint(DatapointDirection.INPUT,
+                PAIRING_ID_SCENE_CONTROL, channelId, channelObject) != DatapointDirection.UNKNOWN) {
+            sceneInput = datapoint;
+        }
+    }
+
+    /** Returns the input that receives the number of a started scene, if the channel has one. */
+    public @Nullable FreeAtHomeDatapoint getSceneInput() {
+        return sceneInput;
     }
 
     private void addDatapointGroup(FreeAtHomeDatapointGroup DatapointGroup) {

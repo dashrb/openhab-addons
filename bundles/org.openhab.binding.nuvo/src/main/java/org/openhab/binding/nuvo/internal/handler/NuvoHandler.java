@@ -40,16 +40,13 @@ import java.util.stream.IntStream;
 
 import javax.measure.Unit;
 import javax.measure.quantity.Time;
-import javax.xml.bind.JAXBContext;
-import javax.xml.bind.JAXBException;
-import javax.xml.bind.Unmarshaller;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
 import org.openhab.binding.nuvo.internal.NuvoException;
 import org.openhab.binding.nuvo.internal.NuvoStateDescriptionOptionProvider;
 import org.openhab.binding.nuvo.internal.NuvoThingActions;
@@ -91,6 +88,10 @@ import org.openhab.core.types.StateOption;
 import org.openhab.core.types.UnDefType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import jakarta.xml.bind.JAXBContext;
+import jakarta.xml.bind.JAXBException;
+import jakarta.xml.bind.Unmarshaller;
 
 /**
  * The {@link NuvoHandler} is responsible for handling commands, which are sent to one of the channels.
@@ -219,7 +220,7 @@ public class NuvoHandler extends BaseThingHandler implements NuvoMessageEventLis
         }
 
         if (configError != null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, configError);
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, configError);
             return;
         }
 
@@ -230,8 +231,7 @@ public class NuvoHandler extends BaseThingHandler implements NuvoMessageEventLis
             this.isMps4 = (port.intValue() == MPS4_PORT);
             mps4Host = host;
         } else {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "Either Serial port or Host & Port must be specifed");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "Either Serial port or Host & Port must be specifed");
             return;
         }
 
@@ -650,7 +650,7 @@ public class NuvoHandler extends BaseThingHandler implements NuvoMessageEventLis
                 }
             } catch (NuvoException e) {
                 logger.warn("Command {} from channel {} failed: {}", command, channel, e.getMessage());
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, "Sending command failed");
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Sending command failed");
                 closeConnection();
                 scheduleReconnectJob();
             }
@@ -695,8 +695,16 @@ public class NuvoHandler extends BaseThingHandler implements NuvoMessageEventLis
         logger.debug("onNewMessageEvent: zone {}, source {}, value {}", evt.getZone(), evt.getSrc(), evt.getValue());
         lastEventReceived = System.currentTimeMillis();
 
-        final NuvoEnum zone = !evt.getZone().isEmpty() ? NuvoEnum.valueOf(ZONE + evt.getZone()) : NuvoEnum.SYSTEM;
-        final NuvoEnum source = !evt.getSrc().isEmpty() ? NuvoEnum.valueOf(SOURCE + evt.getSrc()) : NuvoEnum.SYSTEM;
+        final NuvoEnum zone;
+        final NuvoEnum source;
+        try {
+            zone = !evt.getZone().isEmpty() ? NuvoEnum.valueOf(ZONE + evt.getZone()) : NuvoEnum.SYSTEM;
+            source = !evt.getSrc().isEmpty() ? NuvoEnum.valueOf(SOURCE + evt.getSrc()) : NuvoEnum.SYSTEM;
+        } catch (IllegalArgumentException e) {
+            logger.debug("Ignoring message with unknown address: Zone: {} - Source: {} - Value: {}", evt.getZone(),
+                    evt.getSrc(), evt.getValue());
+            return;
+        }
         final String sourceZone = source.getId() + zone.getId();
         final String updateData = evt.getValue().trim();
 
@@ -845,14 +853,34 @@ public class NuvoHandler extends BaseThingHandler implements NuvoMessageEventLis
             case TYPE_NN_MENU_ITEM_SELECTED:
                 // ignore this update unless openHAB is handling this source
                 if (nuvoNetSrcMap.getOrDefault(source, 0).equals(2)) {
-                    String[] updateDataSplit = updateData.split(COMMA);
+                    String[] updateDataSplit = updateData.split(COMMA, -1);
                     String menuId = updateDataSplit[0];
-                    int menuItemIdx = Integer.parseInt(updateDataSplit[1]) - 1;
+                    boolean isTopMenu = "0xFFFFFFFF".equals(menuId);
+                    int menuItemIdx;
+                    int topMenuIdx;
+                    try {
+                        menuItemIdx = Integer.parseInt(updateDataSplit[1]) - 1;
+                        topMenuIdx = isTopMenu ? menuItemIdx : Integer.decode(menuId) - 11;
+                    } catch (NumberFormatException e) {
+                        logger.debug("Ignoring unparsable menu selection: Source: {} - Value: {}", source.getNum(),
+                                updateData);
+                        break;
+                    }
+
+                    List<NuvoMenu.Source> menuSources = nuvoMenus.getSource();
+                    List<TopMenu> topMenus = source.getNum() <= menuSources.size()
+                            ? menuSources.get(source.getNum() - 1).getTopMenu()
+                            : List.of();
+                    if (topMenuIdx < 0 || topMenuIdx >= topMenus.size() || menuItemIdx < 0
+                            || (!isTopMenu && menuItemIdx >= topMenus.get(topMenuIdx).getItems().size())) {
+                        logger.debug("Ignoring out of range menu selection: Source: {} - Value: {}", source.getNum(),
+                                updateData);
+                        break;
+                    }
+                    TopMenu topMenuItem = topMenus.get(topMenuIdx);
 
                     boolean exitMenu = false;
-                    if ("0xFFFFFFFF".equals(menuId)) {
-                        TopMenu topMenuItem = nuvoMenus.getSource().get(source.getNum() - 1).getTopMenu()
-                                .get(menuItemIdx);
+                    if (isTopMenu) {
                         logger.debug("Top Menu item selected: Source: {} - Menu Item: {}", source.getNum(),
                                 topMenuItem.getText());
                         updateChannelState(source, CHANNEL_BUTTON_PRESS, topMenuItem.getText());
@@ -881,8 +909,6 @@ public class NuvoHandler extends BaseThingHandler implements NuvoMessageEventLis
                         }
                     } else {
                         // a sub menu item was selected
-                        TopMenu topMenuItem = nuvoMenus.getSource().get(source.getNum() - 1).getTopMenu()
-                                .get(Integer.decode(menuId) - 11);
                         String subMenuItem = topMenuItem.getItems().get(menuItemIdx);
 
                         logger.debug("Sub Menu item selected: Source: {} - Menu Item: {}", source.getNum(),
@@ -1178,7 +1204,7 @@ public class NuvoHandler extends BaseThingHandler implements NuvoMessageEventLis
                     }
                     enableNuvonet(true);
                 } else {
-                    updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, "Reconnection failed");
+                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Reconnection failed");
                     closeConnection();
                 }
             }
@@ -1306,7 +1332,7 @@ public class NuvoHandler extends BaseThingHandler implements NuvoMessageEventLis
                     // the component is not responding even though the connection is still good
                     if ((System.currentTimeMillis() - lastEventReceived) > (POLLING_INTERVAL_SEC * 1.25 * 1000)) {
                         logger.debug("Component not responding to status requests");
-                        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                        updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                                 "Component not responding to status requests");
                         closeConnection();
                         scheduleReconnectJob();

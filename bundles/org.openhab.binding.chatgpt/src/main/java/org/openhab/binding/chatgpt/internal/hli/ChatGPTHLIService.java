@@ -38,11 +38,13 @@ import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
 import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
+import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.service.component.annotations.Component;
@@ -50,9 +52,10 @@ import org.osgi.service.component.annotations.ServiceScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The {@link ChatGPTHLIService} is responsible for handling the human language interpretation using ChatGPT.
@@ -253,7 +256,7 @@ public class ChatGPTHLIService implements ThingHandlerService, HumanLanguageInte
                             getLocalizedMessage(ERROR_KEY_TECHNICAL_PROBLEM, DEFAULT_ERROR_TECHNICAL_PROBLEM, locale));
                 }
 
-                ObjectMapper objectMapper = new ObjectMapper();
+                ObjectMapper objectMapper = JsonMapper.builder().configureForJackson2().build();
                 for (ChatToolCalls toolCall : toolCalls) {
                     if ("function".equals(toolCall.getType())) {
                         ChatFunctionCall fc = toolCall.getFunction();
@@ -265,7 +268,7 @@ public class ChatGPTHLIService implements ThingHandlerService, HumanLanguageInte
                                 try {
                                     args = objectMapper.readValue(arguments, new TypeReference<Map<String, Object>>() {
                                     });
-                                } catch (JsonProcessingException e) {
+                                } catch (JacksonException e) {
                                     logger.warn("Failed to parse tool call arguments: {}", e.getMessage(), e);
                                 }
                             }
@@ -314,7 +317,7 @@ public class ChatGPTHLIService implements ThingHandlerService, HumanLanguageInte
     }
 
     private String executeTool(Collection<LLMTool> tools, @Nullable String toolName, @Nullable Map<String, Object> args,
-            Locale locale) {
+            Locale locale) throws UnrecoverableInterpretationException {
         if (toolName == null) {
             return "Error: Tool name is null";
         }
@@ -325,6 +328,9 @@ public class ChatGPTHLIService implements ThingHandlerService, HumanLanguageInte
         }
         try {
             return tool.call(args != null ? args : new HashMap<>(), locale);
+        } catch (UnrecoverableLLMToolException e) {
+            throw new UnrecoverableInterpretationException(
+                    "Execution of tool " + toolName + " failed: " + e.getMessage(), e);
         } catch (LLMToolException e) {
             return "Error: " + e.getMessage();
         }

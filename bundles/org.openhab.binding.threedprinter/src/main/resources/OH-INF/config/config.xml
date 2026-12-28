@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config-description:config-descriptions
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:config-description="https://openhab.org/schemas/config-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/config-description/v1.0.0 https://openhab.org/schemas/config-description-1.0.0.xsd">
+
+	<!-- PrusaLink -->
+	<config-description uri="thing-type:threedprinter:prusa-link">
+		<parameter name="hostname" type="text" required="true">
+			<label>Hostname / IP</label>
+			<description>Hostname or IP address of the Prusa printer.</description>
+			<context>network-address</context>
+		</parameter>
+		<parameter name="port" type="integer" min="1" max="65535">
+			<label>Port</label>
+			<description>HTTP port of the PrusaLink web server.</description>
+			<default>80</default>
+		</parameter>
+		<parameter name="apiKey" type="text" required="true">
+			<label>API Key</label>
+			<description>PrusaLink API key (found in the printer menu under Settings → Network → PrusaLink).</description>
+			<context>password</context>
+		</parameter>
+		<parameter name="refreshInterval" type="integer" min="5" max="3600" unit="s">
+			<label>Refresh Interval</label>
+			<description>How often to poll the printer for status updates.</description>
+			<default>30</default>
+			<unitLabel>s</unitLabel>
+		</parameter>
+	</config-description>
+
+	<!-- Klipper / Moonraker -->
+	<config-description uri="thing-type:threedprinter:klipper">
+		<parameter-group name="connection">
+			<label>Connection</label>
+		</parameter-group>
+		<parameter-group name="apiKeyAuth">
+			<label>API Key Authentication</label>
+		</parameter-group>
+		<parameter-group name="jwtAuth">
+			<label>JWT Authentication</label>
+		</parameter-group>
+		<parameter-group name="credentialsAuth">
+			<label>Username and Password Authentication</label>
+		</parameter-group>
+		<parameter-group name="synchronization">
+			<label>Synchronization</label>
+		</parameter-group>
+		<parameter-group name="commands">
+			<label>Commands</label>
+		</parameter-group>
+		<parameter-group name="camera">
+			<label>Camera</label>
+		</parameter-group>
+		<parameter name="hostname" type="text" groupName="connection">
+			<label>Hostname / IP</label>
+			<description>Hostname or IP address of the Moonraker server when URL is empty.</description>
+			<context>network-address</context>
+		</parameter>
+		<parameter name="port" type="integer" min="1" max="65535" groupName="connection">
+			<label>Port</label>
+			<description>Moonraker HTTP port when URL is empty.</description>
+			<default>7125</default>
+		</parameter>
+		<parameter name="url" type="text" groupName="connection">
+			<label>Moonraker URL</label>
+			<description>Base HTTP or HTTPS URL, including any reverse proxy path prefix.</description>
+		</parameter>
+		<parameter name="timeout" type="integer" min="1" groupName="connection">
+			<label>Request Timeout</label>
+			<description>Maximum time to wait for a request or subscription in seconds.</description>
+			<advanced>true</advanced>
+			<default>10</default>
+		</parameter>
+		<parameter name="apiKey" type="text" groupName="apiKeyAuth">
+			<label>API Key</label>
+			<description>API key issued by Moonraker.</description>
+			<context>password</context>
+		</parameter>
+		<parameter name="jwt" type="text" groupName="jwtAuth">
+			<label>Access Token</label>
+			<description>Moonraker JWT access token.</description>
+			<context>password</context>
+		</parameter>
+		<parameter name="refreshToken" type="text" groupName="jwtAuth">
+			<label>Refresh Token</label>
+			<description>Optional token used to renew the JWT access token.</description>
+			<context>password</context>
+		</parameter>
+		<parameter name="username" type="text" groupName="credentialsAuth">
+			<label>Username</label>
+			<description>Moonraker user account.</description>
+		</parameter>
+		<parameter name="password" type="text" groupName="credentialsAuth">
+			<label>Password</label>
+			<description>Password for the Moonraker user account.</description>
+			<context>password</context>
+		</parameter>
+		<parameter name="refreshInterval" type="integer" min="1" groupName="synchronization">
+			<label>Refresh Interval</label>
+			<description>Delay between REST synchronizations in seconds.</description>
+			<default>30</default>
+		</parameter>
+		<parameter name="reconnectInterval" type="integer" min="1" groupName="synchronization">
+			<label>Reconnect Interval</label>
+			<description>Initial delay before retrying a connection in seconds.</description>
+			<advanced>true</advanced>
+			<default>10</default>
+		</parameter>
+		<parameter name="reconnectMaxInterval" type="integer" min="1" groupName="synchronization">
+			<label>Maximum Reconnect Interval</label>
+			<description>Maximum retry delay in seconds.</description>
+			<advanced>true</advanced>
+			<default>300</default>
+		</parameter>
+		<parameter name="cameraSnapshotUrl" type="text" groupName="camera">
+			<label>Camera Snapshot URL</label>
+			<description>Optional HTTP or HTTPS still-image URL. Leave empty to discover a snapshot URL via Moonraker.</description>
+		</parameter>
+		<parameter name="cameraRefreshInterval" type="integer" min="1" groupName="camera">
+			<label>Camera Refresh Interval</label>
+			<description>Milliseconds to wait between camera snapshot requests.</description>
+			<default>1000</default>
+			<unitLabel>ms</unitLabel>
+		</parameter>
+		<parameter name="maxPendingCommands" type="integer" min="1" groupName="commands">
+			<label>Maximum Pending Commands</label>
+			<description>Maximum number of commands waiting to run.</description>
+			<advanced>true</advanced>
+			<default>32</default>
+		</parameter>
+	</config-description>
+
+	<!-- OctoPrint -->
+	<config-description uri="thing-type:threedprinter:octoprint">
+		<parameter name="hostname" type="text" required="true">
+			<label>Hostname / IP</label>
+			<description>Hostname or IP address of the OctoPrint server.</description>
+			<context>network-address</context>
+		</parameter>
+		<parameter name="port" type="integer" min="1" max="65535">
+			<label>Port</label>
+			<description>OctoPrint HTTP port (default 5000).</description>
+			<default>5000</default>
+		</parameter>
+		<parameter name="apiKey" type="text" required="true">
+			<label>API Key</label>
+			<description>OctoPrint API key (found in OctoPrint Settings → API).</description>
+			<context>password</context>
+		</parameter>
+		<parameter name="refreshInterval" type="integer" min="5" max="3600" unit="s">
+			<label>Refresh Interval</label>
+			<description>How often to poll the printer for status updates.</description>
+			<default>30</default>
+			<unitLabel>s</unitLabel>
+		</parameter>
+	</config-description>
+
+</config-description:config-descriptions>

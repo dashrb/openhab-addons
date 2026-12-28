@@ -14,9 +14,6 @@ package org.openhab.binding.elroconnects.internal.handler;
 
 import static org.openhab.binding.elroconnects.internal.ElroConnectsBindingConstants.*;
 
-import java.util.HashMap;
-import java.util.Map;
-
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.elroconnects.internal.ElroConnectsBindingConstants.ElroDeviceType;
@@ -29,9 +26,13 @@ import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.binding.BaseThingHandler;
+import org.openhab.core.thing.type.ChannelKind;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.State;
+import org.openhab.core.types.UnDefType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The {@link ElroConnectsDeviceHandler} represents the thing handler for an ELRO Connects device.
@@ -40,6 +41,7 @@ import org.openhab.core.types.State;
  */
 @NonNullByDefault
 public class ElroConnectsDeviceHandler extends BaseThingHandler {
+    private final Logger logger = LoggerFactory.getLogger(ElroConnectsDeviceHandler.class);
 
     protected int deviceId;
 
@@ -54,7 +56,7 @@ public class ElroConnectsDeviceHandler extends BaseThingHandler {
 
         ElroConnectsBridgeHandler bridgeHandler = getBridgeHandler();
         if (bridgeHandler == null) {
-            // Thing status has already been updated in getBridgeHandler()
+            invalidateChannels();
             return;
         }
 
@@ -64,7 +66,8 @@ public class ElroConnectsDeviceHandler extends BaseThingHandler {
                 ElroDeviceType deviceType = TYPE_MAP.get(device.getDeviceType());
                 if ((deviceType == null) || !thing.getThingTypeUID().equals(THING_TYPE_MAP.get(deviceType))) {
                     String msg = String.format("@text/offline.invalid-device-type [ \"%s\" ]", deviceType);
-                    updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, msg);
+                    updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, msg);
+                    invalidateChannels();
                 } else {
                     bridgeHandler.setDeviceHandler(deviceId, this);
                     updateProperties(bridgeHandler);
@@ -73,10 +76,12 @@ public class ElroConnectsDeviceHandler extends BaseThingHandler {
                 }
             } else {
                 String msg = String.format("@text/offline.invalid-device-id [ \"%d\" ]", deviceId);
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, msg);
+                updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, msg);
+                invalidateChannels();
             }
         } else {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_OFFLINE);
+            updateStatus(ThingStatusDetail.BRIDGE_OFFLINE);
+            invalidateChannels();
         }
     }
 
@@ -97,15 +102,14 @@ public class ElroConnectsDeviceHandler extends BaseThingHandler {
     protected @Nullable ElroConnectsBridgeHandler getBridgeHandler() {
         Bridge bridge = getBridge();
         if (bridge == null) {
-            String msg = String.format("@text/offline.no-bridge [ \"%d\" ]", deviceId);
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, msg);
+            logger.debug("Bridge unavailable for Thing: {}", thing.getUID());
             return null;
         }
 
         ElroConnectsBridgeHandler bridgeHandler = (ElroConnectsBridgeHandler) bridge.getHandler();
         if (bridgeHandler == null) {
             String msg = String.format("@text/offline.no-bridge-handler [ \"%d\" ]", deviceId);
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, msg);
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, msg);
             return null;
         }
 
@@ -117,8 +121,21 @@ public class ElroConnectsDeviceHandler extends BaseThingHandler {
         if (bridgeStatusInfo.getStatus() == ThingStatus.ONLINE) {
             initialize();
         } else {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_OFFLINE);
+            updateStatus(ThingStatusDetail.BRIDGE_OFFLINE);
+            invalidateChannels();
         }
+    }
+
+    /**
+     * Set all state channels to UNDEF when the device status cannot be received, because the K1 hub is offline or
+     * the device cannot be found. They are updated again from the device status after the next device sync. Command
+     * only channels are skipped, as their state is never updated.
+     */
+    private void invalidateChannels() {
+        thing.getChannels().stream()
+                .filter(channel -> channel.getKind() == ChannelKind.STATE
+                        && !COMMAND_ONLY_CHANNELS.contains(channel.getUID().getId()))
+                .forEach(channel -> updateState(channel.getUID(), UnDefType.UNDEF));
     }
 
     @Override
@@ -139,9 +156,7 @@ public class ElroConnectsDeviceHandler extends BaseThingHandler {
     protected void updateProperties(ElroConnectsBridgeHandler bridgeHandler) {
         ElroConnectsDevice device = bridgeHandler.getDevice(deviceId);
         if (device != null) {
-            Map<String, String> properties = new HashMap<>();
-            properties.put("deviceType", ElroConnectsUtil.stringOrEmpty(device.getDeviceType()));
-            thing.setProperties(properties);
+            updateProperty("deviceType", ElroConnectsUtil.stringOrEmpty(device.getDeviceType()));
         }
     }
 
@@ -171,9 +186,13 @@ public class ElroConnectsDeviceHandler extends BaseThingHandler {
     }
 
     @Override
-    public void updateStatus(ThingStatus thingStatus, ThingStatusDetail thingStatusDetail,
-            @Nullable String description) {
-        super.updateStatus(thingStatus, thingStatusDetail, description);
+    public void updateStatus(ThingStatus thingStatus, @Nullable String description) {
+        super.updateStatus(thingStatus, description);
+    }
+
+    @Override
+    public void updateStatus(ThingStatusDetail thingStatusDetail, @Nullable String description) {
+        super.updateStatus(thingStatusDetail, description);
     }
 
     @Override

@@ -15,18 +15,42 @@ package org.openhab.binding.mercedesme;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
+
+import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openhab.binding.mercedesme.internal.Constants;
 import org.openhab.binding.mercedesme.internal.utils.UOMObserver;
 import org.openhab.binding.mercedesme.internal.utils.Utils;
 import org.openhab.core.library.unit.ImperialUnits;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import com.daimler.mbcarkit.proto.Client.ClientMessage;
+import com.daimler.mbcarkit.proto.VehicleCommands.CommandRequest;
+import com.daimler.mbcarkit.proto.VehicleCommands.DoorsUnlock;
+import com.daimler.mbcarkit.proto.VehicleCommands.TemperatureConfigure;
+import com.daimler.mbcarkit.proto.VehicleCommands.TemperatureConfigure.TemperaturePoint;
+import com.daimler.mbcarkit.proto.VehicleEvents.AttributeStatus;
+import com.daimler.mbcarkit.proto.VehicleEvents.VehicleAttributeStatus;
+import com.daimler.mbcarkit.proto.Vehicleapi.VehicleAPIError;
+import com.google.protobuf.Descriptors.FieldDescriptor;
+import com.google.protobuf.Message;
+import com.google.protobuf.Value;
 
 /**
  * {@link UtilsTest} for helper functions
  *
  * @author Bernd Weymann - Initial contribution
+ * @author Simon Spielmann - Tests for the command error text and the thing type update
  */
 @NonNullByDefault
 class UtilsTest {
@@ -66,6 +90,25 @@ class UtilsTest {
     }
 
     @Test
+    public void testMaskVin() {
+        assertEquals("*************0713", Utils.maskVin("W1N9N0CB6SJ140713"), "17 character VIN");
+        assertEquals("1234", Utils.maskVin("1234"), "exactly the visible characters");
+        assertEquals("123", Utils.maskVin("123"), "shorter than the visible characters");
+        assertEquals("", Utils.maskVin(""), "empty VIN");
+    }
+
+    @Test
+    public void testMaskVinsIn() {
+        assertEquals("/v1/vehicle/*************0713/capabilities",
+                Utils.maskVinsIn("/v1/vehicle/W1N9N0CB6SJ140713/capabilities"), "VIN inside a request path");
+        assertEquals("prefix *************0713 suffix", Utils.maskVinsIn("prefix W1N9N0CB6SJ140713 suffix"),
+                "VIN inside a text");
+        assertEquals("*************0713", Utils.maskVinsIn("w1n9n0cb6sj140713"), "lower case VIN");
+        assertEquals("no vin inside", Utils.maskVinsIn("no vin inside"), "text without VIN");
+        assertEquals("W1N9N0CB6SJ14071", Utils.maskVinsIn("W1N9N0CB6SJ14071"), "16 characters only");
+    }
+
+    @Test
     public void testHVACZoneValues() {
         assertEquals(1, Utils.getZoneNumber("frontLeft"), "Front Left");
         assertEquals(2, Utils.getZoneNumber("frontRight"), "Front Right");
@@ -81,6 +124,41 @@ class UtilsTest {
         assertEquals(2, Utils.getChargeProgramNumber("HOME_CHARGE_PROGRAM"), "Home");
         assertEquals(3, Utils.getChargeProgramNumber("WORK_CHARGE_PROGRAM"), "Work");
         assertEquals(-1, Utils.getChargeProgramNumber("UNKNOWN"), "Unknown");
+    }
+
+    @Test
+    public void testIsNilForNilValueFlag() {
+        // Arrange
+        VehicleAttributeStatus nilFlagged = VehicleAttributeStatus.newBuilder().setNilValue(true).build();
+
+        // Act & Assert
+        assertTrue(Utils.isNil(nilFlagged), "nil_value = true must be reported as nil");
+    }
+
+    @Test
+    public void testIsNilForNonValidStatusWithDefaultValue() {
+        // Arrange - no value set: int_value stays at the protobuf default 0 and must not read as a real 0
+        VehicleAttributeStatus notReceived = VehicleAttributeStatus.newBuilder()
+                .setStatus(AttributeStatus.VALUE_NOT_RECEIVED_VALUE).setIntValue(0).build();
+        VehicleAttributeStatus invalid = VehicleAttributeStatus.newBuilder()
+                .setStatus(AttributeStatus.VALUE_INVALID_VALUE).setIntValue(0).build();
+        VehicleAttributeStatus notAvailable = VehicleAttributeStatus.newBuilder()
+                .setStatus(AttributeStatus.VALUE_NOT_AVAILABLE_VALUE).setIntValue(0).build();
+
+        // Act & Assert
+        assertTrue(Utils.isNil(notReceived), "status = VALUE_NOT_RECEIVED must be reported as nil");
+        assertTrue(Utils.isNil(invalid), "status = VALUE_INVALID must be reported as nil");
+        assertTrue(Utils.isNil(notAvailable), "status = VALUE_NOT_AVAILABLE must be reported as nil");
+    }
+
+    @Test
+    public void testIsNilForValidStatus() {
+        // Arrange
+        VehicleAttributeStatus valid = VehicleAttributeStatus.newBuilder().setStatus(AttributeStatus.VALUE_VALID_VALUE)
+                .setIntValue(74).build();
+
+        // Act & Assert
+        assertFalse(Utils.isNil(valid), "status = VALUE_VALID with a populated value must not be reported as nil");
     }
 
     @Test
@@ -116,6 +194,154 @@ class UtilsTest {
                     assertTrue(furtherSplit[0].length() <= 25, "Length violation " + furtherSplit[0]);
                 }
             }
+        }
+    }
+
+    private static final String PIN = "1234";
+    private static final String TEST_VIN = "W1N0000000PNTEST5";
+
+    private static ClientMessage commandMessage(CommandRequest.Builder command) {
+        return ClientMessage.newBuilder().setCommandRequest(command.setVin(TEST_VIN).setRequestId("req-1")).build();
+    }
+
+    @Test
+    void whenCommandCarriesThePinThenTheLogTextMasksItAndKeepsTheRest() {
+        ClientMessage message = commandMessage(
+                CommandRequest.newBuilder().setDoorsUnlock(DoorsUnlock.newBuilder().setPin(PIN)));
+
+        String text = Utils.loggableText(message);
+
+        assertFalse(text.contains(PIN), text);
+        assertTrue(text.contains("****"), text);
+        assertTrue(text.contains("doors_unlock"), text);
+        assertTrue(text.contains("req-1"), text);
+        assertFalse(text.contains(TEST_VIN), text);
+    }
+
+    @Test
+    void whenMessageHasNoPinThenTheLogTextIsUnchanged() {
+        TemperatureConfigure.Builder points = TemperatureConfigure.newBuilder()
+                .addTemperaturePoints(TemperaturePoint.newBuilder().setZoneValue(1).setTemperatureInCelsius(22))
+                .addTemperaturePoints(TemperaturePoint.newBuilder().setZoneValue(2).setTemperatureInCelsius(21));
+        ClientMessage message = commandMessage(CommandRequest.newBuilder().setTemperatureConfigure(points));
+
+        String text = Utils.loggableText(message);
+
+        assertEquals(Utils.maskVinsIn(message.getAllFields().toString()), text);
+    }
+
+    /** Every command of the protocol whose message has a PIN field, read from the schema. */
+    static Stream<String> commandsWithPin() {
+        return CommandRequest.getDescriptor().getFields().stream()
+                .filter(field -> field.getJavaType() == FieldDescriptor.JavaType.MESSAGE
+                        && field.getMessageType().findFieldByName("pin") != null)
+                .map(FieldDescriptor::getName);
+    }
+
+    @Test
+    void whenTheSchemaIsReadThenTheKnownCommandsWithAPinAreFound() {
+        List<String> commands = commandsWithPin().toList();
+
+        assertTrue(commands.containsAll(List.of("doors_unlock", "engine_start", "windows_open", "windows_ventilate",
+                "sunroof_open", "sunroof_lift")), commands.toString());
+    }
+
+    @ParameterizedTest
+    @MethodSource("commandsWithPin")
+    void whenAnyCommandWithAPinIsLoggedThenThePinIsMasked(String commandField) {
+        FieldDescriptor command = CommandRequest.getDescriptor().findFieldByName(commandField);
+        CommandRequest.Builder request = CommandRequest.newBuilder();
+        Message.Builder commandMessage = request.newBuilderForField(command);
+        commandMessage.setField(commandMessage.getDescriptorForType().findFieldByName("pin"), PIN);
+        request.setField(command, commandMessage.build());
+
+        String text = Utils.loggableText(commandMessage(request));
+
+        assertFalse(text.contains(PIN), text);
+        assertTrue(text.contains(commandField), text);
+    }
+
+    private static VehicleAPIError error(String code, String message, VehicleAPIError... subErrors) {
+        return VehicleAPIError.newBuilder().setCode(code).setMessage(message).addAllSubErrors(List.of(subErrors))
+                .build();
+    }
+
+    static Stream<Arguments> errorTexts() {
+        return Stream.of(Arguments.of(List.of(error("E-1", "first message")), "E-1: first message"),
+                Arguments.of(List.of(error("A1", "message a", error("A1-1", "sub", error("A1-1-1", "deep"))),
+                        error("B1", "message b")), "A1: message a; A1-1: sub; A1-1-1: deep; B1: message b"),
+                Arguments.of(List.of(error("E-1", ""), error("", "only message"), error("", "", error("S-1", "sub"))),
+                        "E-1; only message; S-1: sub"),
+                Arguments.of(List.of(error("", ""), error("", "", error("", ""))), ""), Arguments.of(List.of(), ""),
+                Arguments.of(List.of(error("W1N9N0CB6SJ140713", "from w1n9n0cb6sj140713 to WDD0000000A123456")),
+                        "*************0713: from *************0713 to *************3456"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("errorTexts")
+    void whenErrorsAreGivenThenTextIsDepthFirstWithoutEmptyPartsAndWithMaskedVins(List<VehicleAPIError> errors,
+            String expected) {
+        assertEquals(expected, Utils.commandErrorText(errors));
+    }
+
+    @Test
+    void whenErrorsHaveAttributesThenTextDoesNotContainThem() {
+        VehicleAPIError error = VehicleAPIError.newBuilder().setCode("E-1").setMessage("first message")
+                .putAttributes("detail", Value.newBuilder().setStringValue("secret-value").build()).build();
+
+        assertEquals("E-1: first message", Utils.commandErrorText(List.of(error)));
+    }
+
+    @Test
+    void whenTextIsOneCharacterTooLongThenShortenCutsToTheLimitAndEllipsis() {
+        String shortened = Utils.shorten("a".repeat(255) + "b", 255);
+
+        assertEquals("a".repeat(252) + "...", shortened);
+    }
+
+    private static Document parse(String path) throws Exception {
+        return DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new File(path));
+    }
+
+    @Test
+    void whenThingTypeIsReadThenVersionEqualsTheNewestInstructionSetThatAddsTheResultChannels() throws Exception {
+        NodeList thingTypes = parse("src/main/resources/OH-INF/update/instructions.xml")
+                .getElementsByTagName("thing-type");
+        assertEquals(3, thingTypes.getLength(), "Thing types in instructions");
+
+        for (int i = 0; i < thingTypes.getLength(); i++) {
+            Element thingType = (Element) thingTypes.item(i);
+            String type = thingType.getAttribute("uid").substring("mercedesme:".length());
+            NodeList sets = thingType.getElementsByTagName("instruction-set");
+            Element newest = (Element) sets.item(0);
+            for (int j = 1; j < sets.getLength(); j++) {
+                Element set = (Element) sets.item(j);
+                if (Integer.parseInt(set.getAttribute("targetVersion")) > Integer
+                        .parseInt(newest.getAttribute("targetVersion"))) {
+                    newest = set;
+                }
+            }
+            NodeList properties = parse("src/main/resources/OH-INF/thing/thing-" + type + ".xml")
+                    .getElementsByTagName("property");
+            String version = "";
+            for (int j = 0; j < properties.getLength(); j++) {
+                if ("thingTypeVersion".equals(((Element) properties.item(j)).getAttribute("name"))) {
+                    version = properties.item(j).getTextContent().trim();
+                }
+            }
+            assertEquals(newest.getAttribute("targetVersion"), version, type + ": thingTypeVersion");
+
+            List<String> added = new ArrayList<>();
+            NodeList changes = newest.getElementsByTagName("add-channel");
+            for (int j = 0; j < changes.getLength(); j++) {
+                Element change = (Element) changes.item(j);
+                added.add(change.getAttribute("groupIds") + "#" + change.getAttribute("id") + "="
+                        + change.getElementsByTagName("type").item(0).getTextContent());
+            }
+            assertEquals(
+                    List.of("command#cmd-result=mercedesme:cmd-result", "command#cmd-id=mercedesme:cmd-id",
+                            "command#cmd-error=mercedesme:cmd-error"),
+                    added, type + ": channels added by the newest set");
         }
     }
 }

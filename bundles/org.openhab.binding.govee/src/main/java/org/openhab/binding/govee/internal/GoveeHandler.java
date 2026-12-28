@@ -19,7 +19,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -98,10 +100,14 @@ public class GoveeHandler extends BaseThingHandler {
     private final GoveeStateDescriptionProvider stateDescriptionProvider;
     private final List<Callable<Boolean>> taskQueue = new ArrayList<>();
 
-    private OnOffType lastSwitch = OnOffType.OFF;
-    private HSBType lastColor = new HSBType();
+    // Last reported values, null until the first status response
+    private @Nullable OnOffType lastSwitch;
+    private @Nullable HSBType lastColor;
+    private @Nullable Integer lastKelvin;
+    // IDs of the channels whose state is published with the next status response even if it is unchanged. Added by
+    // REFRESH and initialize(), removed by the thread which processes the status responses.
+    private final Set<String> channelsToRepublish = ConcurrentHashMap.newKeySet();
 
-    private int lastKelvin;
     private int minKelvin;
     private int maxKelvin;
 
@@ -128,13 +134,11 @@ public class GoveeHandler extends BaseThingHandler {
                 logger.info("Command task queue size:{} exceeds limit:20", taskQueue.size());
             }
             try {
-                if (taskQueue.remove(0).call()) {
-                    updateStatus(ThingStatus.ONLINE);
-                }
+                taskQueue.remove(0).call();
             } catch (IndexOutOfBoundsException e) {
                 logger.warn("Unexpected List.remove() exception:{}", e.getMessage());
             } catch (Exception e) {
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                         "@text/offline.communication-error.could-not-query-device [\"" + goveeConfiguration.hostname
                                 + "\"]");
             }
@@ -158,16 +162,14 @@ public class GoveeHandler extends BaseThingHandler {
 
         final String deviceId = goveeConfiguration.getDeviceId();
         if (deviceId.isBlank()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "@text/offline.configuration-error.device-id.missing");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.configuration-error.device-id.missing");
             return;
         }
         thing.setProperty(DEVICE_ID, deviceId);
 
         final String ipAddress = goveeConfiguration.hostname;
         if (ipAddress.isEmpty()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "@text/offline.configuration-error.ip-address.missing");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.configuration-error.ip-address.missing");
             return;
         }
 
@@ -175,7 +177,7 @@ public class GoveeHandler extends BaseThingHandler {
         maxKelvin = Objects.requireNonNullElse(goveeConfiguration.maxKelvin, COLOR_TEMPERATURE_MAX_VALUE.intValue());
         if ((minKelvin < COLOR_TEMPERATURE_MIN_VALUE) || (maxKelvin > COLOR_TEMPERATURE_MAX_VALUE)
                 || (minKelvin >= maxKelvin)) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                     "@text/offline.configuration-error.invalid-color-temperature-range");
             return;
         }
@@ -191,6 +193,9 @@ public class GoveeHandler extends BaseThingHandler {
                     REFRESH_SECONDS_MIN);
             refreshIntervalSeconds = REFRESH_SECONDS_MIN;
         }
+
+        // the color temperature states depend on the configured range, which may have changed
+        channelsToRepublish.addAll(Set.of(CHANNEL_COLOR, CHANNEL_COLOR_TEMPERATURE, CHANNEL_COLOR_TEMPERATURE_ABS));
 
         updateStatus(ThingStatus.UNKNOWN);
         communicationManager.registerHandler(this);
@@ -222,6 +227,7 @@ public class GoveeHandler extends BaseThingHandler {
             logger.debug("handleCommand({}, {})", channelUID, command);
 
             if (command instanceof RefreshType) {
+                channelsToRepublish.add(channelUID.getId());
                 taskQueue.add(() -> triggerDeviceStatusRefresh());
             } else {
                 switch (channelUID.getId()) {
@@ -341,8 +347,7 @@ public class GoveeHandler extends BaseThingHandler {
 
     public void handleIncomingStatus(String response) {
         if (response.isEmpty()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                    "@text/offline.communication-error.empty-response");
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/offline.communication-error.empty-response");
             return;
         }
 
@@ -353,7 +358,7 @@ public class GoveeHandler extends BaseThingHandler {
             }
             updateStatus(ThingStatus.ONLINE);
         } catch (JsonSyntaxException jse) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, jse.getMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, jse.getMessage());
         }
     }
 
@@ -375,7 +380,8 @@ public class GoveeHandler extends BaseThingHandler {
         HSBType color = buildHSB(normalRGB, brightness, true);
 
         logger.trace("Compare hsb old:{} to new:{}, switch old:{} to new:{}", lastColor, color, lastSwitch, sw);
-        if ((sw != lastSwitch) || !color.equals(lastColor)) {
+        boolean colorChanged = sw != lastSwitch || !color.equals(lastColor);
+        if (channelsToRepublish.remove(CHANNEL_COLOR) || colorChanged) {
             logger.trace("Update hsb old:{} to new:{}, switch old:{} to new:{}", lastColor, color, lastSwitch, sw);
             updateState(CHANNEL_COLOR, buildHSB(normalRGB, brightness, sw == OnOffType.ON));
             lastSwitch = sw;
@@ -383,18 +389,20 @@ public class GoveeHandler extends BaseThingHandler {
         }
 
         logger.trace("Compare kelvin old:{} to new:{}", lastKelvin, kelvin);
-        if (kelvin != lastKelvin) {
-            logger.trace("Update kelvin old:{} to new:{}", lastKelvin, kelvin);
-            if (kelvin != 0) {
-                kelvin = Math.round(Math.min(maxKelvin, Math.max(minKelvin, kelvin)));
-                updateState(CHANNEL_COLOR_TEMPERATURE, kelvinToPercent(kelvin));
-                updateState(CHANNEL_COLOR_TEMPERATURE_ABS, QuantityType.valueOf(kelvin, Units.KELVIN));
-            } else {
-                updateState(CHANNEL_COLOR_TEMPERATURE, UnDefType.UNDEF);
-                updateState(CHANNEL_COLOR_TEMPERATURE_ABS, UnDefType.UNDEF);
-            }
-            lastKelvin = kelvin;
+        Integer previousKelvin = lastKelvin;
+        boolean kelvinChanged = previousKelvin == null || kelvin != previousKelvin;
+        int limitedKelvin = Math.min(maxKelvin, Math.max(minKelvin, kelvin));
+        if (channelsToRepublish.remove(CHANNEL_COLOR_TEMPERATURE) || kelvinChanged) {
+            logger.trace("Update kelvin percent old:{} to new:{}", lastKelvin, kelvin);
+            updateState(CHANNEL_COLOR_TEMPERATURE, kelvin != 0 ? kelvinToPercent(limitedKelvin) : UnDefType.UNDEF);
         }
+        if (channelsToRepublish.remove(CHANNEL_COLOR_TEMPERATURE_ABS) || kelvinChanged) {
+            logger.trace("Update kelvin absolute old:{} to new:{}", lastKelvin, kelvin);
+            updateState(CHANNEL_COLOR_TEMPERATURE_ABS,
+                    kelvin != 0 ? QuantityType.valueOf(limitedKelvin, Units.KELVIN) : UnDefType.UNDEF);
+        }
+        // the reported value, not the limited one, otherwise an out of range value would always count as changed
+        lastKelvin = kelvin;
     }
 
     /**

@@ -177,8 +177,9 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
         }
         activityLifecycle.incrementAndGet();
         handlerConfig = getConfig().as(AccountHandlerConfig.class);
+        connection.setUserAgent(handlerConfig.userAgent);
 
-        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_PENDING, "Wait for login");
+        updateStatus(ThingStatus.UNKNOWN);
         updateState(CHANNEL_REFRESH_ACTIVITY, OnOffType.OFF);
 
         nextDataRefresh = 0;
@@ -374,9 +375,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                 }
                 try {
                     if (connection.isLoggedIn()) {
-                        if (connection.renewTokens()) {
-                            storeSession();
-                        }
+                        connection.renewTokens();
                     } else {
                         // read session data from property
                         String sessionStore = sessionStorage.get("sessionStorage");
@@ -388,7 +387,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                         }
                     }
                     if (!connection.isLoggedIn()) {
-                        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_PENDING,
+                        updateStatus(ThingStatusDetail.AUTHORIZATION_PENDING,
                                 "Please login in through servlet: http(s)://<YOUROPENHAB>:<YOURPORT>/amazonechocontrol/"
                                         + URLEncoder.encode(uid.getId(), StandardCharsets.UTF_8));
                         if (pushConnection.getState() != CLOSED) {
@@ -405,7 +404,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                         }
                     }
                 } catch (ConnectionException e) {
-                    updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
+                    updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
                 }
             }
         } catch (RuntimeException e) { // this handler can be removed later, if we know that nothing else can fail.
@@ -414,11 +413,13 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
     }
 
     public void resetConnection(boolean newDevice) {
-        pushConnection.close();
-        connection.logout(newDevice);
-        sessionStorage.put("sessionStorage", null);
+        synchronized (synchronizeConnection) {
+            pushConnection.close();
+            connection.logout(newDevice);
+            sessionStorage.put("sessionStorage", null);
 
-        updateStatus(ThingStatus.OFFLINE);
+            updateStatus(ThingStatus.OFFLINE);
+        }
     }
 
     // used to set a valid connection from the web proxy login
@@ -705,7 +706,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
 
             return devices;
         } catch (ConnectionException e) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getLocalizedMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getLocalizedMessage());
         }
 
         return List.of();
@@ -980,6 +981,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                 List<JsonSmartHomeDevice> smartHomeDevices = (networkDetails != null)
                         ? networkDetails.getLegacySmartHomeDevices()
                         : List.of();
+                connection.setSmartHomeEndpointIds(networkDetails.getEndpointIdsByEntityId());
                 Map<String, SmartHomeBaseDevice> newJsonIdSmartHomeDeviceMapping = new HashMap<>();
                 for (JsonSmartHomeDevice smartHomeDevice : smartHomeDevices) {
                     String id = smartHomeDevice.findId();
@@ -1000,7 +1002,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                 return newJsonIdSmartHomeDeviceMapping.values().stream().toList();
             }
         } catch (ConnectionException e) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getLocalizedMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getLocalizedMessage());
         }
 
         return List.of();

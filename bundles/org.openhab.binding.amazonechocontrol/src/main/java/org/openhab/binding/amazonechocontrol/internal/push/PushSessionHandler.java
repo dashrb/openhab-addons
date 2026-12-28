@@ -26,7 +26,7 @@ import org.slf4j.LoggerFactory;
  * @author Jan N. Klug - Initial contribution
  */
 @NonNullByDefault
-public class PushSessionHandler extends Session.Listener.Adapter {
+public class PushSessionHandler implements Session.Listener {
     private final Logger logger = LoggerFactory.getLogger(PushSessionHandler.class);
     private final Listener listener;
 
@@ -35,15 +35,25 @@ public class PushSessionHandler extends Session.Listener.Adapter {
     }
 
     @Override
-    public void onClose(@NonNullByDefault({}) Session session, @NonNullByDefault({}) GoAwayFrame frame) {
-        logger.debug("Session {} closed, reason {}", session.hashCode(), frame.getError());
-        listener.onSessionClosed(session.hashCode());
+    public void onGoAway(@NonNullByDefault({}) Session session, @NonNullByDefault({}) GoAwayFrame frame) {
+        logger.debug("Session {} will be closed by the server, reason {}", session.hashCode(), frame.getError());
+        listener.onSessionGoAway(session.hashCode());
     }
 
     @Override
-    public void onFailure(@NonNullByDefault({}) Session session, @NonNullByDefault({}) Throwable failure) {
-        logger.warn("Session {} failed: {}", session.hashCode(), failure.getMessage());
+    public void onClose(@NonNullByDefault({}) Session session, @NonNullByDefault({}) GoAwayFrame frame,
+            @NonNullByDefault({}) Callback callback) {
+        logger.debug("Session {} closed, reason {}", session.hashCode(), frame.getError());
+        listener.onSessionClosed(session.hashCode());
+        callback.succeeded();
+    }
+
+    @Override
+    public void onFailure(@NonNullByDefault({}) Session session, @NonNullByDefault({}) Throwable failure,
+            @NonNullByDefault({}) Callback callback) {
+        logger.warn("Session {} failed: {}", session.hashCode(), failure.toString());
         listener.onSessionFailed(session.hashCode());
+        callback.succeeded();
     }
 
     @Override
@@ -58,6 +68,8 @@ public class PushSessionHandler extends Session.Listener.Adapter {
     }
 
     public interface Listener {
+        void onSessionGoAway(int sessionHashCode);
+
         void onSessionClosed(int sessionHashCode);
 
         void onSessionFailed(int sessionHashCode);
