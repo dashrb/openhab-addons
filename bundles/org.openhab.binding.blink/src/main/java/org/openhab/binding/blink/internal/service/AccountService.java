@@ -30,10 +30,10 @@ import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
-import org.eclipse.jetty.client.util.StringContentProvider;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.StringRequestContent;
 import org.eclipse.jetty.http.HttpMethod;
 import org.openhab.binding.blink.internal.config.AccountConfiguration;
 import org.openhab.binding.blink.internal.dto.BlinkAccount;
@@ -134,8 +134,8 @@ public class AccountService extends BaseBlinkApiService {
 
         final Request request = httpClient.newRequest(url).method("GET");
         request.agent(OAUTH_USER_AGENT);
-        request.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-        request.header("Accept-Language", "en-US,en;q=0.9");
+        request.headers(h -> h.put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"));
+        request.headers(h -> h.put("Accept-Language", "en-US,en;q=0.9"));
         params.forEach(request::param);
 
         logger.debug("Sending oauth initial authorize request: {}", url);
@@ -164,8 +164,8 @@ public class AccountService extends BaseBlinkApiService {
 
         final Request request = httpClient.newRequest(url).method("GET");
         request.agent(OAUTH_USER_AGENT);
-        request.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-        request.header("Accept-Language", "en-US,en;q=0.9");
+        request.headers(h -> h.put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"));
+        request.headers(h -> h.put("Accept-Language", "en-US,en;q=0.9"));
 
         logger.debug("fetching Blink Login Web Page: {}", url);
         ContentResponse contentResponse;
@@ -206,11 +206,11 @@ public class AccountService extends BaseBlinkApiService {
         request.agent(OAUTH_USER_AGENT);
         String data = getFormDataAsString(params);
 
-        request.header("Accept", "*/*");
-        request.header("Content-Type", "application/x-www-form-urlencoded");
-        request.header("Origin", OAUTH_BASE_URL);
-        request.header("Referer", url);
-        request.content(new StringContentProvider(data));
+        request.headers(h -> h.put("Accept", "*/*"));
+        request.headers(h -> h.put("Content-Type", "application/x-www-form-urlencoded"));
+        request.headers(h -> h.put("Origin", OAUTH_BASE_URL));
+        request.headers(h -> h.put("Referer", url));
+        request.body(new StringRequestContent("application/x-www-form-urlencoded", data));
 
         String csrf_token = params.get("csrf-token");
         if (csrf_token == null) {
@@ -284,10 +284,10 @@ public class AccountService extends BaseBlinkApiService {
 
         final Request request = httpClient.newRequest(url).method("POST");
         request.agent(OAUTH_USER_AGENT);
-        request.header("Accept", "*/*");
-        request.header("Content-Type", "application/x-www-form-urlencoded");
-        request.header("Origin", OAUTH_BASE_URL);
-        request.header("Referer", OAUTH_BASE_URL + OAUTH_SIGNIN_URI);
+        request.headers(h -> h.put("Accept", "*/*"));
+        request.headers(h -> h.put("Content-Type", "application/x-www-form-urlencoded"));
+        request.headers(h -> h.put("Origin", OAUTH_BASE_URL));
+        request.headers(h -> h.put("Referer", OAUTH_BASE_URL + OAUTH_SIGNIN_URI));
 
         Map<String, String> params = new HashMap<>();
         params.put("2fa_code", mfaCode); // yes, blink uses an underscore here
@@ -295,7 +295,7 @@ public class AccountService extends BaseBlinkApiService {
         params.put("csrf-token", csrfToken); // yes, blink uses a dash here
         String data = getFormDataAsString(params);
 
-        request.content(new StringContentProvider(data));
+        request.body(new StringRequestContent("application/x-www-form-urlencoded", data));
 
         logger.debug("Posting MFA Code (mfa={}, csrf={}): {}", mfaCode, partiallyRedactedString(csrfToken), url);
         ContentResponse contentResponse;
@@ -351,8 +351,8 @@ public class AccountService extends BaseBlinkApiService {
         String url = OAUTH_BASE_URL + OAUTH_INITIAL_AUTH_URI;
         final Request request = httpClient.newRequest(url).method("GET");
         request.agent(OAUTH_USER_AGENT);
-        request.header("Accept", "*/*");
-        request.header("Referer", OAUTH_BASE_URL + OAUTH_SIGNIN_URI);
+        request.headers(h -> h.put("Accept", "*/*"));
+        request.headers(h -> h.put("Referer", OAUTH_BASE_URL + OAUTH_SIGNIN_URI));
         request.followRedirects(false);
 
         logger.debug("fetching auth code from authorize endpoint: {}", url);
@@ -403,8 +403,8 @@ public class AccountService extends BaseBlinkApiService {
         final Request request = httpClient.newRequest(url).method("POST");
 
         request.agent(OAUTH_TOKEN_USER_AGENT);
-        request.header("Accept", "*/*");
-        request.header("Content-Type", "application/x-www-form-urlencoded");
+        request.headers(h -> h.put("Accept", "*/*"));
+        request.headers(h -> h.put("Content-Type", "application/x-www-form-urlencoded"));
 
         Map<String, String> params = new HashMap<>();
         params.put("app_brand", "blink");
@@ -417,7 +417,7 @@ public class AccountService extends BaseBlinkApiService {
         params.put("scope", "client");
         String data = getFormDataAsString(params);
 
-        request.content(new StringContentProvider(data));
+        request.body(new StringRequestContent("application/x-www-form-urlencoded", data));
 
         logger.debug("Posting Auth Code {}, hardwareId={}: {}", partiallyRedactedString(authCode), hardwareId, url);
         ContentResponse contentResponse;
@@ -481,8 +481,8 @@ public class AccountService extends BaseBlinkApiService {
         acct.account.user_id = userId;
         final Request request = httpClient.newRequest(url).method("GET");
         request.agent(OAUTH_USER_AGENT);
-        request.header("Authorization", "Bearer " + acct.auth.access_token);
-        request.header("Content-Type", "application/x-www-form-urlencoded");
+        request.headers(h -> h.put("Authorization", "Bearer " + acct.auth.access_token));
+        request.headers(h -> h.put("Content-Type", "application/x-www-form-urlencoded"));
 
         logger.trace("fetching tier info: {}", url);
         ContentResponse contentResponse;
@@ -522,9 +522,9 @@ public class AccountService extends BaseBlinkApiService {
         final Request request = httpClient.newRequest(url).method("POST");
 
         request.agent(OAUTH_USER_AGENT);
-        request.header("Accept", "*/*");
-        request.header("Content-Type", "application/x-www-form-urlencoded");
-        request.header("hardware_id", account.account.hardware_id);
+        request.headers(h -> h.put("Accept", "*/*"));
+        request.headers(h -> h.put("Content-Type", "application/x-www-form-urlencoded"));
+        request.headers(h -> h.put("hardware_id", account.account.hardware_id));
 
         Map<String, String> params = new HashMap<>();
         params.put("client_id", OAUTH_V2_CLIENT_ID);
@@ -534,7 +534,7 @@ public class AccountService extends BaseBlinkApiService {
 
         String data = getFormDataAsString(params);
 
-        request.content(new StringContentProvider(data));
+        request.body(new StringRequestContent("application/x-www-form-urlencoded", data));
 
         logger.debug("Posting refresh_token request (hardwareId={}): {}", account.account.hardware_id, url);
         ContentResponse contentResponse;

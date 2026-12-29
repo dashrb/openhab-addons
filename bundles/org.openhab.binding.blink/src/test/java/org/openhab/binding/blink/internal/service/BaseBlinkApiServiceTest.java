@@ -12,6 +12,10 @@
  */
 package org.openhab.binding.blink.internal.service;
 
+import org.eclipse.jetty.http.HttpFields;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -34,9 +38,9 @@ import java.util.stream.IntStream;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
-import org.eclipse.jetty.client.util.InputStreamResponseListener;
+import org.eclipse.jetty.client.ContentResponse;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.InputStreamResponseListener;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,7 +83,7 @@ class BaseBlinkApiServiceTest {
         when(httpClient.newRequest(anyString())).thenReturn(request);
         doReturn(request).when(request).agent(anyString());
         doReturn(request).when(request).method(anyString());
-        doReturn(request).when(request).header(ArgumentMatchers.any(HttpHeader.class), anyString());
+        doReturn(request).when(request).headers(ArgumentMatchers.any());
     }
 
     @Test
@@ -87,7 +91,7 @@ class BaseBlinkApiServiceTest {
         when(response.getStatus()).thenReturn(200);
         String expected = "resultString";
         when(response.getContentAsString()).thenReturn(expected);
-        doReturn(request).when(request).header(anyString(), anyString());
+        doReturn(request).when(request).headers(ArgumentMatchers.any());
         doReturn(request).when(request).method(anyString());
         doReturn(request).when(request).agent(anyString());
         doReturn(response).when(request).send();
@@ -113,7 +117,7 @@ class BaseBlinkApiServiceTest {
      * byte[] expected = "resultString".getBytes(StandardCharsets.UTF_8);
      * when(response.getContent()).thenReturn(expected);
      * doNothing().when(request).send(ArgumentMatchers.any(CompleteListener.class));
-     * doReturn(request).when(request).header(anyString(), anyString());
+     * doReturn(request).when(request).headers(ArgumentMatchers.any());
      * doReturn(request).when(request).method(anyString());
      * doReturn(request).when(request).agent(anyString());
      * // doReturn(response).when(request).send();
@@ -131,7 +135,7 @@ class BaseBlinkApiServiceTest {
     @Test
     void testHeaderAndParamsSet() throws IOException, ExecutionException, InterruptedException, TimeoutException {
         Map<String, String> params = Map.of("p1", "v1", "p2", "v2", "p3", "v3");
-        doReturn(request).when(request).header(anyString(), anyString());
+        doReturn(request).when(request).headers(ArgumentMatchers.any());
         doReturn(request).when(request).param(anyString(), anyString());
         doReturn(request).when(request).method(anyString());
         doReturn(request).when(request).agent(anyString());
@@ -139,8 +143,13 @@ class BaseBlinkApiServiceTest {
         when(response.getContentAsString()).thenReturn("");
         doReturn(response).when(request).send();
         apiService.request("abc", "/api/v1/hurz", HttpMethod.GET, "mytoken", params, null);
-        verify(request).header(HttpHeader.ACCEPT, "application/json; charset=UTF-8");
-        verify(request).header("Authorization", "Bearer mytoken");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Consumer<HttpFields.Mutable>> headerCaptor = ArgumentCaptor.forClass(Consumer.class);
+        verify(request, atLeastOnce()).headers(headerCaptor.capture());
+        HttpFields.Mutable headers = HttpFields.build();
+        headerCaptor.getAllValues().forEach(c -> c.accept(headers));
+        assertEquals("application/json; charset=UTF-8", headers.get(HttpHeader.ACCEPT));
+        assertEquals("Bearer mytoken", headers.get("Authorization"));
         verify(request).agent("27.0ANDROID_28373244");
         verify(request, times(params.size())).param(anyString(), anyString());
         IntStream.range(1, 4).forEach(i -> verify(request).param("p" + i, "v" + i));
@@ -158,7 +167,7 @@ class BaseBlinkApiServiceTest {
     @Test
     void testExceptionOnErrorInSend() throws ExecutionException, InterruptedException, TimeoutException {
         IOException exception;
-        doReturn(request).when(request).header(anyString(), anyString());
+        doReturn(request).when(request).headers(ArgumentMatchers.any());
         doReturn(request).when(request).agent(anyString());
         doReturn(request).when(request).method(anyString());
         doThrow(InterruptedException.class).when(request).send();
@@ -188,7 +197,7 @@ class BaseBlinkApiServiceTest {
         when(response.getStatus()).thenReturn(200);
         String jsonString = "{ 'iam' : 'old', 'age' : 90 }";
         when(response.getContentAsString()).thenReturn(jsonString);
-        doReturn(request).when(request).header(anyString(), anyString());
+        doReturn(request).when(request).headers(ArgumentMatchers.any());
         doReturn(request).when(request).agent(anyString());
         doReturn(response).when(request).send();
         SimpleClass result = apiService.apiRequest("abc", "api/v1/hurz", HttpMethod.GET, null, null, SimpleClass.class);

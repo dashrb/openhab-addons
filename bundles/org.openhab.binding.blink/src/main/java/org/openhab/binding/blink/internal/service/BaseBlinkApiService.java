@@ -25,14 +25,13 @@ import java.util.function.Consumer;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.ContentResponse;
+import org.eclipse.jetty.client.FormRequestContent;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
-import org.eclipse.jetty.client.api.Response;
-import org.eclipse.jetty.client.api.Response.ResponseListener;
-import org.eclipse.jetty.client.util.FormContentProvider;
-import org.eclipse.jetty.client.util.InputStreamResponseListener;
-import org.eclipse.jetty.client.util.StringContentProvider;
+import org.eclipse.jetty.client.InputStreamResponseListener;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.Response;
+import org.eclipse.jetty.client.StringRequestContent;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.util.Fields;
@@ -134,7 +133,7 @@ public class BaseBlinkApiService {
 
         try {
             final Request request = httpClient.newRequest(url).method(method.toString());
-            request.header("Authorization", "Bearer " + token);
+            request.headers(h -> h.put("Authorization", "Bearer " + token));
             request.agent(USER_AGENT);
             logger.trace("making raw request to {}", url);
             request.send(listener);
@@ -171,7 +170,7 @@ public class BaseBlinkApiService {
      */
     private ContentResponse createRequestAndSend(String url, HttpMethod method, @Nullable String token,
             @Nullable Map<String, String> params, @Nullable String content, boolean json,
-            @Nullable ResponseListener listener)
+            Response.@Nullable Listener listener)
             throws InterruptedException, TimeoutException, ExecutionException, IOException {
         final Request request = httpClient.newRequest(url).method(method.toString());
 
@@ -180,16 +179,16 @@ public class BaseBlinkApiService {
         } else if (params != null) {
             Fields fields = new Fields();
             params.forEach(fields::add);
-            request.content(new FormContentProvider(fields));
+            request.body(new FormRequestContent(fields));
         }
         if (json) {
-            request.header(HttpHeader.ACCEPT, CONTENT_TYPE_JSON);
+            request.headers(h -> h.put(HttpHeader.ACCEPT, CONTENT_TYPE_JSON));
         }
         if (token != null) {
-            request.header("Authorization", "Bearer " + token);
+            request.headers(h -> h.put("Authorization", "Bearer " + token));
         }
         if (content != null) {
-            request.content(new StringContentProvider(content));
+            request.body(new StringRequestContent(content));
         }
         request.agent(USER_AGENT);
         logger.trace("making request to {}", url);

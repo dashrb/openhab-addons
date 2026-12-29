@@ -69,7 +69,7 @@ import org.openhab.core.thing.internal.ThingImpl;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Version;
-import org.osgi.service.http.HttpService;
+import org.ops4j.pax.web.service.http.HttpService;
 
 import com.google.gson.Gson;
 
