@@ -24,11 +24,6 @@ import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
 
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServlet;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.blink.internal.MediaManager;
 import org.openhab.binding.blink.internal.dto.BlinkEvents;
@@ -41,6 +36,11 @@ import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * The {@link MediaServlet} class provides the servlet for outputting a camera's current Media.
@@ -272,7 +272,10 @@ public class MediaServlet extends HttpServlet {
         clips.items = items;
         for (BlinkEvents.Media rec : mediaManager.getAllMotionEvents()) {
             Clips.Item item = clips.new Item();
-            item.id = rec.id;
+            // originally I used type Long for the id, but as of blink api v4, the id numbers are so large,
+            // they do not fit in a javascript long (which uses doubles under the covers). So now we pass it
+            // in string format. No impact on the client side, as the values are only for reference, not math.
+            item.id = String.valueOf(rec.id);
             Clips.Lane lane = camIdToLane.get(rec.device_id);
             if (lane == null) {
                 if (unknownLane == null) {
@@ -287,9 +290,12 @@ public class MediaServlet extends HttpServlet {
             item.lane = lane.id;
             lane.numClips++;
             item.start = rec.created_at.atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime().toString();
-            // TODO: figure out recording duration
-            item.end = rec.created_at.atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime().plusSeconds(30)
-                    .toString();
+            item.duration = 30;
+            if (rec.clip_length > 0) {
+                item.duration = rec.clip_length;
+            }
+            item.end = rec.created_at.atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime()
+                    .plusSeconds(item.duration).toString();
             item.cssClass = (!rec.watched) ? "new" : "viewed";
             if (rec.deleted) {
                 item.cssClass = item.cssClass + " deleted"; // add this as a second CSS class
@@ -501,7 +507,7 @@ public class MediaServlet extends HttpServlet {
                         <span class="summary_label" id="duration_label">Duration:</span>
                       </div>
                       <div style="grid-column: 2;">
-                        <span class="summary_value" id="duration_value">0:30 (est)</span>
+                        <span class="summary_value" id="duration_value"></span>
                       </div>
                       <div style="grid-column: 1 / span 2; padding: 10px;"></div>
                       <div style="grid-column: 2; padding: 10px;">
@@ -881,8 +887,15 @@ public class MediaServlet extends HttpServlet {
                 function updateSummary(item) {
                     var cam = '';
                     var start = '';
+                    var duration = '';
                     if (item) {
                         cam = laneIdIntToDetails.get(item.lane).label;
+                        if (item.duration > 0) {
+                            duration = item.duration;
+                            var mins = Math.floor(duration / 60);
+                            var secs = Math.floor(duration % 60);
+                            duration = String(mins) + ':' + String(secs).padStart(2, "0");
+                        }
                         start = item.start.toLocaleDateString() + ' ' + item.start.toLocaleTimeString();
                         var currImage = d3.select('.video').select('img');
                         if (currImage.empty()) {
@@ -903,7 +916,8 @@ public class MediaServlet extends HttpServlet {
                     }
                     d3.select('#camera_value').text(cam);
                     d3.select('#start_value').text(start);
-                    d3.select('#duration_value').text('');
+                    d3.select('#duration_value').text(duration);
+
                 }
 
                 function watchVideo() {
@@ -922,41 +936,12 @@ public class MediaServlet extends HttpServlet {
                             .attr('height', 360)
                             .append('source')
                                 .attr('src', 'media/video/' + id);
-                        setTimeout(getVideoDuration(id), 2000);
                     }
                     else {
                         video_node.attr('controls', 'true').select('source')
                             .attr('src', 'media/video/' + id);
                     }
                     //video_node.node().play();  // autoplay not allowed?
-                }
-
-                function getVideoDuration(id) {
-                    return function() {
-                        //console.info('Checking for duration of video ' + id);
-                        var video_element = d3.select('.video').select('video');
-                        if (video_element) {
-                            if (video_element.select('source')) {
-                                if (video_element.select('source').attr('src') == 'media/video/' + id) {
-                                    // yes, same video previously selected is still here
-                                    var duration = video_element.node().duration;
-                                    if (duration) {
-                                        var mins = Math.floor(duration / 60);
-                                        var secs = Math.floor(duration % 60);
-                                        var str = String(mins).padStart(2, "0");
-                                        d3.select('#duration_value')
-                                            .text(mins + ":" + String(secs).padStart(2, "0"));
-                                        return;
-                                    }
-                                    else {
-                                        // if we get here, we don't have a duration yet, so reschedule it
-                                        setTimeout(getVideoDuration(id), 2000);
-                                        //console.info('will try to get duration again in 2 seconds. ID: ' + id);
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
 
                 function setMainAxisBottom(node) {
@@ -1143,10 +1128,11 @@ public class MediaServlet extends HttpServlet {
         }
 
         public class Item {
-            Long id;
+            String id;
             Integer lane;
             String start;
             String end;
+            Integer duration;
             String cssClass;
             String desc;
         }

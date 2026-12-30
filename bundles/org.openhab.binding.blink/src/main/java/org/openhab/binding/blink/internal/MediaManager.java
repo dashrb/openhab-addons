@@ -209,7 +209,17 @@ public class MediaManager {
         byte[] videoImage = videoByMediaId.get(mediaId);
         if (videoImage == null || videoImage.length == 0) {
             // need to read it from the Blink Servers first, then cache here, and return it.
-            videoImage = accountHandler.getImage(mediaEvent.thumbnail.replaceAll(".jpg", ".mp4"));
+            String videoUrl;
+            if (mediaEvent.media != null) {
+                // in modern times (after 2026-11?, using the v4 API for homescreen), the video URL is provided
+                // explicitly.
+                videoUrl = mediaEvent.media;
+            } else {
+                // in the "old days" (prior to 2026-11?) the video URL was the same as the thumbnail URL, except the
+                // .jpg was changed to .mp4.
+                videoUrl = mediaEvent.thumbnail.replaceAll(".jpg", ".mp4");
+            }
+            videoImage = accountHandler.getImage(videoUrl);
             videoByMediaId.put(mediaId, videoImage);
         }
         return videoImage;
@@ -300,17 +310,17 @@ public class MediaManager {
     /**
      * Determine the media id based on the blink URI. There are two observed URI formats:
      * 1. the media event update from a motion detection event, or "latest motion thumbnail", looks like:
-     * /api/v3/media/accounts/6196/networks/6635/catalina/1201330/pir/16324811771.jpg?ext=
-     * /api/v3/media/accounts/6196/networks/580601/lotus/256160/pir/16324932818.jpg?ext=
-     * /api/v3/media/accounts/6196/networks/11166/camera/1384685/pir/16251052696.jpg?ext=
+     * /api/v3/media/accounts/121212/networks/1234/catalina/123123/pir/16324811111.jpg?ext=
+     * /api/v3/media/accounts/121212/networks/1235/lotus/234234/pir/16324932111.jpg?ext=
+     * /api/v3/media/accounts/121212/networks/1236/camera/345345/pir/16251052111.jpg?ext=
      *
      * 2. the saved "homescreen" thumbnail for a device has a URI such as one of these:
-     * /api/v3/media/accounts/6196/networks/6635/catalina/1201330/thumbnail/thumbnail.jpg?ts=1717629084&ext=
-     * /api/v3/media/accounts/6196/networks/580601/lotus/256160/thumbnail/thumbnail.jpg?ts=1734022969&ext=
-     * /api/v3/media/accounts/6196/networks/11166/xt/1384685/thumbnail/thumbnail.jpg?ts=1725809426&ext=
+     * /api/v3/media/accounts/121212/networks/1234/catalina/123123/thumbnail/thumbnail.jpg?ts=1717629111&ext=
+     * /api/v3/media/accounts/121212/networks/1235/lotus/234234/thumbnail/thumbnail.jpg?ts=1734022111&ext=
+     * /api/v3/media/accounts/121212/networks/1236/xt/345345/thumbnail/thumbnail.jpg?ts=17258094111&ext=
      *
      * @param uri the thumbnail uri, expected to be like an above example
-     * @return the media id number, e.g. 1717629084
+     * @return the media id number, e.g. 17176291114
      */
     @Nullable
     private Long parseMediaIdFromUri(String uri) {

@@ -27,6 +27,7 @@ import org.openhab.binding.blink.internal.config.CameraConfiguration;
  */
 public class BlinkEvents {
 
+    public long pagination_key;
     public List<Media> media;
 
     public static class Media {
@@ -37,9 +38,13 @@ public class BlinkEvents {
         public boolean deleted;
         public boolean watched;
         public String thumbnail;
+        public String media;
         public String device;
         public long device_id;
         public long network_id;
+        public int clip_length; // in seconds, e.g. 60
+        public String clip_start_millis; // in ISO8601 with msec, e.g. "2026-12-28T22:39:41.000Z"
+        public long ring_device_id; // what are these nefarious bastards doing with our video clips?
         public boolean is_new_event = true; // not in JSON, we set this to false when loading historical events
 
         public boolean isDeletedEvent() {
@@ -47,6 +52,9 @@ public class BlinkEvents {
         }
 
         public boolean isUpdatedEvent() {
+            if ((created_at == null) || (updated_at == null)) {
+                return false;
+            }
             return !created_at.isEqual(updated_at); // blink updates the field "updated_at" when you watch the clip
         }
 
@@ -56,18 +64,19 @@ public class BlinkEvents {
 
         public boolean isCamera() {
             return true;
-            /**
+            /*-
              * Was:
              * return "catalina".equals(device);
              *
-             * But I have observed these device names:
+             * But I have observed these device type names:
              *
-             * device......common name
-             * camera......XT and XT2 cameras (the 2 original generations)
-             * catalina....gen3
-             * sedona......gen4
-             * lotus.......doorbell
-             * owl.........mini
+             * Device       Common Name
+             * ~~~~~~       ~~~~~~~~~~~
+             * camera       XT and XT2 cameras (the 2 original generations)
+             * catalina     gen3
+             * sedona       gen4
+             * lotus        doorbell
+             * owl          mini
              *
              * These are all cameras, so I'm hardcoding "true" here until someone identifies a media event NOT generated
              * by a camera.
@@ -85,4 +94,117 @@ public class BlinkEvents {
                     + created_at + ", Updated at: " + updated_at);
         }
     }
+
+    /*-
+     *  from /api/v4/accounts/6196/media?start_time=2026-11-13T06:25:50Z
+     *       contains pagination_key needed to loop!
+     *       also contains the media[] which is what populates BlinkEvents instances
+
+    {
+    "pagination_key": 7720173117886111111,
+    "page_size": 200,
+    "media": [
+    {
+      "id": 772449344696451111111,
+      "created_at": "2026-12-28T22:39:41+00:00",
+      "updated_at": null,
+      "deleted": false,
+      "device": "catalina",
+      "device_id": 12341234,
+      "device_name": "MyCameraNameHere",
+      "network_id": 123123,
+      "network_name": "MySyncModuleNetworkNameHere",
+      "type": "video",
+      "source": "snapshot",
+      "watched": false,
+      "is_favorite": null,
+      "partial": false,
+      "thumbnail": "https://rest-u008.immedia-semi.com/api/v4/accounts/123/media/EVM-34563456-34563456-12341234-catalina-123123-snapshot-772449344696451111111/thumbnail/contents",
+      "media": "https://rest-u008.immedia-semi.com/api/v4/accounts/123/media/EVM-34563456-34563456-12341234-catalina-123123-snapshot-772449344696451111111/video/contents",
+      "event_type": "snapshot",
+      "cv_detection": [],
+      "no_media_reason": null,
+      "metadata": "{\"pts_length_ms\":16000}",
+      "additional_devices": [],
+      "time_zone": "America/New_York",
+      "clip_length": 16,
+      "clip_length_ms": 16000,
+      "clip_start_millis": "2026-12-28T22:39:41.000Z",
+      "primary_id": null,
+      "secondary_id": null,
+      "ai_vd": null,
+      "unusual_activity": null,
+      "similarity_group_id": null,
+      "profiles": null,
+      "ring_device_id": 98769876
+    },
+    {
+      "id": 7724465641346222222,
+      "created_at": "2026-12-28T21:01:47+00:00",
+      "updated_at": null,
+      "deleted": false,
+      "device": "lotus",
+      "device_id": 1234512345,
+      "device_name": "Doorbell",
+      "network_id": 123123,
+      "network_name": "MySyncModuleNetworkNameHere",
+      "type": "video",
+      "source": "snapshot",
+      "watched": false,
+      "is_favorite": null,
+      "partial": false,
+      "thumbnail": "https://rest-u008.immedia-semi.com/api/v4/accounts/123/media/EVM-34563456-34563456-1234512345-lotus-123123-snapshot-7724465641346222222/thumbnail/contents",
+      "media": "https://rest-u008.immedia-semi.com/api/v4/accounts/123/media/EVM-34563456-34563456-1234512345-lotus-123123-snapshot-7724465641346222222/video/contents",
+      "event_type": "snapshot",
+      "cv_detection": [],
+      "no_media_reason": null,
+      "metadata": "{\"pts_length_ms\":27000}",
+      "additional_devices": [],
+      "time_zone": "America/New_York",
+      "clip_length": 27,
+      "clip_length_ms": 27000,
+      "clip_start_millis": "2026-12-28T21:01:47.000Z",
+      "primary_id": null,
+      "secondary_id": null,
+      "ai_vd": null,
+      "unusual_activity": null,
+      "similarity_group_id": null,
+      "profiles": null,
+      "ring_device_id": 98765555
+    },
+    {
+      "id": 7724426381074333333,
+      "created_at": "2026-12-28T18:29:13+00:00",
+      "updated_at": null,
+      "deleted": false,
+      "device": "sedona",
+      "device_id": 12345666,
+      "device_name": "Sidewalk",
+      "network_id": 123123,
+      "network_name": "MySyncModuleNetworkNameHere",
+      "type": "video",
+      "source": "pir",
+      "watched": true,
+      "is_favorite": null,
+      "partial": false,
+      "thumbnail": "https://rest-u008.immedia-semi.com/api/v4/accounts/6196/media/EVM-34563456-34563456-12345666-sedona-123123-pir-7724426381074333333/thumbnail/contents",
+      "media": "https://rest-u008.immedia-semi.com/api/v4/accounts/6196/media/EVM-34563456-34563456-12345666-sedona-123123-pir-7724426381074333333/video/contents",
+      "event_type": "pir",
+      "cv_detection": [],
+      "no_media_reason": null,
+      "metadata": "{\"pts_length_ms\":21163}",
+      "additional_devices": [],
+      "time_zone": "America/New_York",
+      "clip_length": 21,
+      "clip_length_ms": 21163,
+      "clip_start_millis": "2026-12-28T18:29:13.927Z",
+      "primary_id": null,
+      "secondary_id": null,
+      "ai_vd": null,
+      "unusual_activity": null,
+      "similarity_group_id": null,
+      "profiles": null,
+      "ring_device_id": 98764444
+    },
+     */
 }

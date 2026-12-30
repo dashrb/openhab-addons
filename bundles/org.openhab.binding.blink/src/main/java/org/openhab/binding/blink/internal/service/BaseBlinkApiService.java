@@ -129,9 +129,7 @@ public class BaseBlinkApiService {
     public byte[] rawRequest(String tier, String uri, HttpMethod method, @Nullable String token) throws IOException {
         String url = createUrl(tier, uri);
         byte[] largeContent;
-        InputStreamResponseListener listener = new InputStreamResponseListener();
-
-        try {
+        try (InputStreamResponseListener listener = new InputStreamResponseListener()) {
             final Request request = httpClient.newRequest(url).method(method.toString());
             request.headers(h -> h.put("Authorization", "Bearer " + token));
             request.agent(USER_AGENT);
@@ -154,15 +152,20 @@ public class BaseBlinkApiService {
     }
 
     /**
-     * Assemble the tier into the blink hostname, and append the uri accordingly, to create a full URL
+     * If the URI is just a path, then assemble the tier into the blink hostname, and append the uri accordingly, to
+     * create a full URL
      *
      * @param tier the Blink server tier which serves this account, is inserted to the hostname
      * @param uri the path portion of the URL
      * @return a full URL
      */
     private String createUrl(String tier, String uri) {
-        String baseUrl = BASE_URL.replace("{tier}", tier);
-        return baseUrl + uri;
+        if (uri.startsWith("/")) {
+            String baseUrl = BASE_URL.replace("{tier}", tier);
+            return baseUrl + uri;
+        } else {
+            return uri;
+        }
     }
 
     /**

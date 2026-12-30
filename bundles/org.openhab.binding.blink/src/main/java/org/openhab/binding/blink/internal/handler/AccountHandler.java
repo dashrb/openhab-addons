@@ -57,8 +57,8 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.binding.BaseBridgeHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
-import org.osgi.framework.BundleContext;
 import org.ops4j.pax.web.service.http.HttpService;
+import org.osgi.framework.BundleContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -490,6 +490,7 @@ public class AccountHandler extends BaseBridgeHandler {
     void loadEvents() throws IOException {
         logger.debug("Loading events from Blink API since {}", eventSince);
         BlinkEvents events = blinkService.getEvents(blinkAccount, eventSince);
+        logger.debug("Total number of events loaded: " + events.media.size());
         OffsetDateTime nextEventSince = eventSince;
         for (BlinkEvents.Media mediaEvent : events.media) {
             if (mediaEvent.deleted) {
@@ -497,8 +498,17 @@ public class AccountHandler extends BaseBridgeHandler {
             } else {
                 mediaManager.addEvent(mediaEvent.id, mediaEvent);
             }
-            if (nextEventSince.isBefore(mediaEvent.updated_at)) {
-                nextEventSince = mediaEvent.updated_at;
+            if (mediaEvent.updated_at != null) {
+                if (nextEventSince.isBefore(mediaEvent.updated_at)) {
+                    nextEventSince = mediaEvent.updated_at.plusSeconds(1);
+                }
+
+            } else {
+                if (mediaEvent.created_at != null) {
+                    if (nextEventSince.isBefore(mediaEvent.created_at)) {
+                        nextEventSince = mediaEvent.created_at.plusSeconds(1);
+                    }
+                }
             }
             // only trigger events if not polling for the first time
             if (!eventSince.isEqual(EPOCH_UTC)) {

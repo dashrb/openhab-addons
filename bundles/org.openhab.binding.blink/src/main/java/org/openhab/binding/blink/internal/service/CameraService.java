@@ -158,6 +158,9 @@ public class CameraService extends BaseBlinkApiService {
      * WARNING: Calling this function with a Doorbell or Mini will result in a IOException (404 not found)
      * as the Blink system does not support this API endpoint with those lesser camera devices.
      *
+     * TODO: some doorbells do report temp, voltage, and wifi rssi in config, using a different URL, see:
+     * https://github.com/fronzbot/blinkpy/pull/1342/changes
+     *
      * @param account
      * @param camera
      * @throws IOException

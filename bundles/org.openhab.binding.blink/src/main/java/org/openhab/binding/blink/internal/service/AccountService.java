@@ -607,10 +607,40 @@ public class AccountService extends BaseBlinkApiService {
         if (account == null || account.account == null) {
             throw new IllegalArgumentException("This Blink Account is not authenticated yet");
         }
-        String uri = "/api/v1/accounts/" + account.account.account_id + "/media/changed";
-        Map<String, String> params = Map.of("since", since.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
-        return apiRequest(account.account.tier, uri, HttpMethod.GET, account.auth.access_token, params,
-                BlinkEvents.class);
+        String start = since.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        String rootUri = "/api/v4/accounts/" + account.account.account_id + "/media?start_time=" + start;
+        Map<String, String> params = Map.of(); // empty map
+        int pageCount = 0;
+        int numClips = 0;
+        logger.trace("Starting Media Query page {}: {}", pageCount, rootUri);
+        BlinkEvents allMediaEvents = apiRequest(account.account.tier, rootUri, HttpMethod.GET,
+                account.auth.access_token, params, BlinkEvents.class);
+        if (allMediaEvents.media != null) {
+            numClips = allMediaEvents.media.size();
+        }
+        logger.trace("Initial media Query returned {} media clips", numClips);
+        long prevPaginationKey = 0;
+        long nextPaginationKey = allMediaEvents.pagination_key;
+        if (nextPaginationKey > 0) {
+            int MAX_PAGES = 100;
+            while ((pageCount < MAX_PAGES) && (nextPaginationKey > 0) && (nextPaginationKey != prevPaginationKey)) {
+                pageCount++;
+                String uri = rootUri + "&pagination_key=" + nextPaginationKey;
+                logger.trace("Next Media Query page {}: {}", pageCount, uri);
+                BlinkEvents eventPage = apiRequest(account.account.tier, uri, HttpMethod.GET, account.auth.access_token,
+                        params, BlinkEvents.class);
+                numClips = 0;
+                if (eventPage.media != null) {
+                    numClips = eventPage.media.size();
+                }
+                logger.trace("Media Query returned {} media clips", numClips);
+                allMediaEvents.media.addAll(eventPage.media);
+                prevPaginationKey = nextPaginationKey;
+                nextPaginationKey = eventPage.pagination_key;
+            }
+        }
+        logger.trace("Complete media Query returned {} media clips", allMediaEvents.media.size());
+        return allMediaEvents;
     }
 
     /**
