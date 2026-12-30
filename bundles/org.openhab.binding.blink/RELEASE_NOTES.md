@@ -1,4 +1,4 @@
-# Release Notes
+# Release Notes (Newest at bottom)
 
 ## Changes in 5.2.0.202601151552
 
@@ -51,3 +51,12 @@
 1. fix memory leak when setThumbnail is used often (the new thumbnails were cached forever) -- Thanks to Lutz_Kittel for the bug report and analysis!
 1. Blink Account login is now more resilient: during all stages of login, treat any 2xx http result codes as success, instead of expecting exactly 200 or 201
 1. add cosmetic support for Sync Module XR+ (monte): Network Sync Module Properties now shows XR+ rather than XR? for these devices
+
+## Changes in 5.4.0.202612301943
+
+1. Add channels for doorbell battery voltage & WiFi RSSI values, plus temperature for newer models
+1. Also, update RSSI channel values when they change (previously only reflected true data when the channel was initially linked to an Item)
+1. Transition homescreen to blink API v4: v1 stopped returning clips newer than 2026-11-14(ish)
+1. Blink Recorded Video Clips web page now provides video duration
+1. Clean up memory (resource) leak when reading thumbnails (InputStreamResponseListener leak, eventually caused thumbnails to stop loading)
+1. Update to openhab 5.3.0 API (jetty 12) using patch by Soren_Rinne
