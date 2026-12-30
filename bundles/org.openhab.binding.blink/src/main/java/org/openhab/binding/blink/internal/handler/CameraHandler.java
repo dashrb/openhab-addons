@@ -102,6 +102,10 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
             if (CHANNEL_CAMERA_TEMPERATURE.equals(channelUID.getId())) {
                 if (command instanceof RefreshType) {
                     double temp = currentState.signals.temp;
+                    if ((config.cameraType == CameraConfiguration.CameraType.DOORBELL)
+                            && (currentState.doorbell.temp != null)) {
+                        temp = currentState.doorbell.temp.doubleValue();
+                    }
                     updateState(CHANNEL_CAMERA_TEMPERATURE, new QuantityType<>(temp, ImperialUnits.FAHRENHEIT));
                 }
             } else if (CHANNEL_CAMERA_BATTERY.equals(channelUID.getId())) {
@@ -166,7 +170,11 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
                 }
             } else if (CHANNEL_CAMERA_WIFI_RSSI.equals(channelUID.getId())) {
                 if (command instanceof RefreshType) {
-                    updateState(CHANNEL_CAMERA_WIFI_RSSI, new DecimalType(currentState.details.signals.wifi_rssi));
+                    if (config.cameraType == CameraConfiguration.CameraType.CAMERA) {
+                        updateState(CHANNEL_CAMERA_WIFI_RSSI, new DecimalType(currentState.details.signals.wifi_rssi));
+                    } else if (config.cameraType == CameraConfiguration.CameraType.DOORBELL) {
+                        updateState(CHANNEL_CAMERA_WIFI_RSSI, new DecimalType(currentState.doorbell.wifi_rssi));
+                    }
                 }
             } else if (CHANNEL_CAMERA_LFR_LEVEL.equals(channelUID.getId())) {
                 if (command instanceof RefreshType) {
@@ -174,7 +182,11 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
                 }
             } else if (CHANNEL_CAMERA_LFR_RSSI.equals(channelUID.getId())) {
                 if (command instanceof RefreshType) {
-                    updateState(CHANNEL_CAMERA_LFR_RSSI, new DecimalType(currentState.details.signals.lfr_rssi));
+                    if (config.cameraType == CameraConfiguration.CameraType.CAMERA) {
+                        updateState(CHANNEL_CAMERA_LFR_RSSI, new DecimalType(currentState.details.signals.lfr_rssi));
+                    } else if (config.cameraType == CameraConfiguration.CameraType.DOORBELL) {
+                        updateState(CHANNEL_CAMERA_LFR_RSSI, new DecimalType(currentState.doorbell.lfr_rssi));
+                    }
                 }
             }
         } catch (IOException e) {
@@ -241,12 +253,7 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
                 // nothing to do yet
                 break;
             case CameraConfiguration.CameraType.DOORBELL:
-                removeChannelIfExists(CHANNEL_CAMERA_TEMPERATURE, "Doorbells do not report temperature");
-                removeChannelIfExists(CHANNEL_CAMERA_BATTERY_VOLTAGE, "Doorbells do not report battery voltage");
-                // removeChannelIfExists(CHANNEL_CAMERA_WIFI_LEVEL, "Doorbells do not report Wifi signal level");
-                removeChannelIfExists(CHANNEL_CAMERA_WIFI_RSSI, "Doorbells do not report Wifi RSSI value");
-                // removeChannelIfExists(CHANNEL_CAMERA_LFR_LEVEL, "Doorbells do not report Sync Module signal level");
-                removeChannelIfExists(CHANNEL_CAMERA_LFR_RSSI, "Doorbells do not report Sync Module RSSI value");
+                removeChannelIfExists(CHANNEL_CAMERA_HIGH_USAGE_RATE, "Doorbells do not report High Usage Rate");
                 break;
             case CameraConfiguration.CameraType.OWL:
                 removeChannelIfExists(CHANNEL_CAMERA_TEMPERATURE, "Minis/Owls do not report temperature");
@@ -256,6 +263,7 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
                 removeChannelIfExists(CHANNEL_CAMERA_WIFI_RSSI, "Minis/Owls do not report Wifi RSSI value");
                 removeChannelIfExists(CHANNEL_CAMERA_LFR_LEVEL, "Minis/Owls do not report Sync Module signal level");
                 removeChannelIfExists(CHANNEL_CAMERA_LFR_RSSI, "Minis/Owls do not report Sync Module RSSI value");
+                removeChannelIfExists(CHANNEL_CAMERA_HIGH_USAGE_RATE, "Minis/Owls do not report High Usage Rate");
                 break;
         }
 
@@ -290,18 +298,42 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
                 updateState(CHANNEL_CAMERA_BATTERY, OnOffType.from(!"ok".equals(myCamera.battery)));
                 updateState(CHANNEL_CAMERA_BATTERY_VOLTAGE,
                         new QuantityType<>(myCamera.details.camera[0].battery_voltage / 100.0, Units.VOLT));
+                updateState(CHANNEL_CAMERA_HIGH_USAGE_RATE, OnOffType.from(myCamera.usage_rate));
+                updateState(CHANNEL_CAMERA_WIFI_RSSI, new DecimalType(myCamera.details.signals.wifi_rssi));
+                updateState(CHANNEL_CAMERA_WIFI_LEVEL, new DecimalType(myCamera.signals.wifi));
+                updateState(CHANNEL_CAMERA_LFR_RSSI, new DecimalType(myCamera.details.signals.lfr_rssi));
+                updateState(CHANNEL_CAMERA_LFR_LEVEL, new DecimalType(myCamera.signals.lfr));
             } else if (config.cameraType == CameraConfiguration.CameraType.DOORBELL) {
+                myCamera.doorbell = cameraService.getDoorbellDetails(account, config);
+                if (myCamera.doorbell.temp != null) {
+                    // some models of doorbell (like mine, lotus rev 02), do not report temp.
+                    // The json field exists but it is null.
+                    updateState(CHANNEL_CAMERA_TEMPERATURE,
+                            new QuantityType<>(myCamera.doorbell.temp, ImperialUnits.FAHRENHEIT));
+                }
+                updateState(CHANNEL_CAMERA_BATTERY_VOLTAGE,
+                        new QuantityType<>(myCamera.doorbell.last_connect.battery_voltage / 100.0, Units.VOLT));
                 updateState(CHANNEL_CAMERA_BATTERY, OnOffType.from(!"ok".equals(myCamera.battery)));
+                updateState(CHANNEL_CAMERA_WIFI_RSSI, new DecimalType(myCamera.doorbell.wifi_rssi));
+                updateState(CHANNEL_CAMERA_WIFI_LEVEL, new DecimalType(myCamera.signals.wifi));
+                updateState(CHANNEL_CAMERA_LFR_RSSI, new DecimalType(myCamera.doorbell.lfr_rssi));
+                updateState(CHANNEL_CAMERA_LFR_LEVEL, new DecimalType(myCamera.signals.lfr));
             }
             updateState(CHANNEL_CAMERA_MOTIONDETECTION, OnOffType.from(myCamera.enabled));
-
+            updateState(CHANNEL_CAMERA_LAST_UPDATED, DateTimeType.valueOf(myCamera.updated_at));
             String imagePath = myCamera.thumbnail;
             if ((imagePath != null) && !imagePath.equals(lastThumbnailPath)) {
-                logger.debug("Loading NEW thumbnail during refresh of camera {} ({})", thing.getLabel(),
-                        config.cameraId);
-                byte[] rawImage = getRawImage(imagePath);
-                updateState(CHANNEL_CAMERA_GETTHUMBNAIL, new RawType(rawImage, "image/jpeg"));
-                lastThumbnailPath = imagePath;
+                try {
+                    logger.debug("Loading NEW thumbnail during refresh of camera {} ({})", thing.getLabel(),
+                            config.cameraId);
+                    byte[] rawImage = getRawImage(imagePath);
+                    updateState(CHANNEL_CAMERA_GETTHUMBNAIL, new RawType(rawImage, "image/jpeg"));
+                    lastThumbnailPath = imagePath;
+                } catch (IOException ioe) {
+                    logger.warn("Unable to retrieve thumbnail for camera {}: Error was {}", thing.getLabel(),
+                            ioe.getMessage());
+                    lastThumbnailPath = "";
+                }
             }
             updateCameraProperties(myCamera);
             if ("offline".equals(myCamera.status)) {
@@ -357,14 +389,15 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
             props.put("Network Error Count", "" + cam.details.camera[0].last_connect.socket_failure_count);
             props.put("Power Source", cam.details.camera[0].last_connect.ac_power ? "USB Power" : "Batteries");
         }
+        if (cam.doorbell != null) {
+            // this section for doorbells only
+            props.put("Power Source", cam.doorbell.last_connect.ac_power ? "AC Power" : "Batteries");
+        }
         updateProperties(props);
         // remove these old properties
         updateProperty("type", null);
         updateProperty("vendor", null);
         updateProperty("thumbnail", null);
-        if (cam.details == null) {
-            updateProperty("Power Source", null); // this was erroneously reported for doorbells, need to remove
-        }
     }
 
     private static String camTypeToUserString(String type) {

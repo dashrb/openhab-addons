@@ -43,6 +43,7 @@ public class BlinkCamera {
 
     public Signals signals; // this entire block is valid for Cameras and doorbells, but not owls/minis.
     public Details details; // this entire block is only valid for Cameras, not doorbells, and not owls/minis.
+    public Doorbell doorbell; // this block is only valid for doorbells, not Cameras nor owls/minis.
 
     public class Signals {
         public int wifi; // Channel-Advanced. A 1-5? range, 5 appears to be very strong, 2 is weak but still works
@@ -75,5 +76,17 @@ public class BlinkCamera {
         public int wifi_rssi; // Channel-Advanced. an RSSI strength is always negative, more negative is weaker
         public int lfr; // Channel-Advanced. 1-5 strength to reach the sync module
         public int lfr_rssi; // Channel-Advanced. an RSSI strength is always negative, more negative is weaker
+    }
+
+    public class Doorbell {
+        public DoorbellConnection last_connect;
+        public Integer temp; // some doorbells report temperature--mine (lotus rev 02) reports null here
+        public int wifi_rssi; // Channel-Advanced. an RSSI strength is always negative, more negative is weaker
+        public int lfr_rssi; // Channel-Advanced. an RSSI strength is always negative, more negative is weaker
+    }
+
+    public class DoorbellConnection {
+        public boolean ac_power;
+        public int battery_voltage;
     }
 }

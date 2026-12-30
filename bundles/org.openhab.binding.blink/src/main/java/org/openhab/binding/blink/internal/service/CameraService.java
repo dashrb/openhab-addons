@@ -158,9 +158,6 @@ public class CameraService extends BaseBlinkApiService {
      * WARNING: Calling this function with a Doorbell or Mini will result in a IOException (404 not found)
      * as the Blink system does not support this API endpoint with those lesser camera devices.
      *
-     * TODO: some doorbells do report temp, voltage, and wifi rssi in config, using a different URL, see:
-     * https://github.com/fronzbot/blinkpy/pull/1342/changes
-     *
      * @param account
      * @param camera
      * @throws IOException
@@ -173,6 +170,27 @@ public class CameraService extends BaseBlinkApiService {
         String uri = "/network/" + camera.networkId + "/camera/" + camera.cameraId + "/config";
         BlinkCamera.Details details = apiRequest(account.account.tier, uri, HttpMethod.GET, account.auth.access_token,
                 null, BlinkCamera.Details.class);
+        return details;
+    }
+
+    /**
+     * This method returns significant details about the Doorbell, in a BlinkCamera.Doorbell DTO.
+     * WARNING: Calling this function with a regular camera or Mini will result in a IOException (404 not found)
+     * as the Blink system does not support this API endpoint with those other camera devices.
+     *
+     * @param account
+     * @param camera
+     * @throws IOException
+     */
+    public BlinkCamera.Doorbell getDoorbellDetails(@Nullable BlinkAccount account, CameraConfiguration camera)
+            throws IOException {
+        if (account == null || account.account == null) {
+            throw new IllegalArgumentException("This Blink Account is not authenticated yet");
+        }
+        String uri = "/api/v1/accounts/" + account.account.account_id + "/networks/" + camera.networkId + "/doorbells/"
+                + camera.cameraId + "/config";
+        BlinkCamera.Doorbell details = apiRequest(account.account.tier, uri, HttpMethod.GET, account.auth.access_token,
+                null, BlinkCamera.Doorbell.class);
         return details;
     }
 
