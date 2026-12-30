@@ -90,7 +90,7 @@ public class NetworkHandler extends BaseThingHandler implements EventListener {
                 }
             }
         } catch (IOException e) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, "Command Failed");
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Command Failed");
         }
     }
 
@@ -102,7 +102,7 @@ public class NetworkHandler extends BaseThingHandler implements EventListener {
         Bridge bridge = getBridge();
         if (bridge == null || bridge.getHandler() == null) {
             logger.warn("Cannot handle commands of blink things without a bridge: {}", thing.getUID().getAsString());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "no bridge");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "no bridge");
             return;
         }
         accountHandler = (AccountHandler) bridge.getHandler();
@@ -137,7 +137,7 @@ public class NetworkHandler extends BaseThingHandler implements EventListener {
             // One scenario why this happens is if the user deletes a sync module in the Blink App--we still
             // have a NetworkThing, but it can no longer be found in the "homescreen" list of legit networks.
             // Show it as OFFLINE.
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                     "Network (sync module) state could not be updated (e.g. unplugged / deleted)");
         }
     }

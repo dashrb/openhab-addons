@@ -173,7 +173,7 @@ public class AccountHandler extends BaseBridgeHandler {
         updateProperty("Recorded Videos", url);
 
         // set the thing status to UNKNOWN temporarily and let the background task decide for the real status.
-        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_PENDING, explanation);
+        updateStatus(ThingStatusDetail.CONFIGURATION_PENDING, explanation);
 
         scheduler.execute(() -> {
             initializeBlinkAuthentication(userEmailUpdated);
@@ -236,7 +236,7 @@ public class AccountHandler extends BaseBridgeHandler {
                 logger.debug("Logging into Blink Servers using OAUTH. Our hardware id is {}", hardwareId);
                 blinkService.loginStage1WithUsername(config, hardwareId);
                 logger.debug("Successfully sent username & password. Now waiting for MFA Code");
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_PENDING,
+                updateStatus(ThingStatusDetail.CONFIGURATION_PENDING,
                         "Waiting for MFA Code. Enter the MFA Code you received via SMS or email, then Save");
             } else {
                 logger.debug("Submitting MFA Code to Blink Servers to complete authentication process");
@@ -261,7 +261,7 @@ public class AccountHandler extends BaseBridgeHandler {
             // "HTTP protocol violation: Authentication challenge without WWW-Authenticate header"
             // And this is totally Blink's fault, and of no value to the openhab user. So I'm going
             // to send a more user-friendly explanation in the Offline details.
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                     "Credentials were not accepted by Blink. Verify the " + potentialCause);
         }
     }
@@ -391,7 +391,7 @@ public class AccountHandler extends BaseBridgeHandler {
     public void setOffline(@Nullable String reason) {
         logger.error("Blink Account is going offline after communication error: {}", reason);
         blinkAccount = null;
-        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, reason);
+        updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, reason);
     }
 
     boolean ensureAccessTokenIsValid() {
@@ -457,8 +457,8 @@ public class AccountHandler extends BaseBridgeHandler {
                     if (getThing().getStatus() == ThingStatus.ONLINE) {
                         // We are "online" but our periodic refresh task has failed to connect.
                         // Could be a transient sort of error, but let's reflect the condition.
-                        updateStatus(ThingStatus.ONLINE, ThingStatusDetail.NONE, "Transient Communication Error ("
-                                + consecutiveRefreshFailures + "/" + MAX_FAILURES_BEFORE_OFFLINE + "). Retrying...");
+                        updateStatus(ThingStatus.ONLINE, "Transient Communication Error (" + consecutiveRefreshFailures
+                                + "/" + MAX_FAILURES_BEFORE_OFFLINE + "). Retrying...");
                     }
                 }
             } finally {

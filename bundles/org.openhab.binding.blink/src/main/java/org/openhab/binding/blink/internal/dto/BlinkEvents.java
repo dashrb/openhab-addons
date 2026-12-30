@@ -96,10 +96,10 @@ public class BlinkEvents {
     }
 
     /*-
-     *  from /api/v4/accounts/6196/media?start_time=2026-11-13T06:25:50Z
+     *  from /api/v4/accounts/121212/media?start_time=2026-11-13T06:25:50Z
      *       contains pagination_key needed to loop!
      *       also contains the media[] which is what populates BlinkEvents instances
-
+    
     {
     "pagination_key": 7720173117886111111,
     "page_size": 200,
@@ -187,8 +187,8 @@ public class BlinkEvents {
       "watched": true,
       "is_favorite": null,
       "partial": false,
-      "thumbnail": "https://rest-u008.immedia-semi.com/api/v4/accounts/6196/media/EVM-34563456-34563456-12345666-sedona-123123-pir-7724426381074333333/thumbnail/contents",
-      "media": "https://rest-u008.immedia-semi.com/api/v4/accounts/6196/media/EVM-34563456-34563456-12345666-sedona-123123-pir-7724426381074333333/video/contents",
+      "thumbnail": "https://rest-u008.immedia-semi.com/api/v4/accounts/121212/media/EVM-34563456-34563456-12345666-sedona-123123-pir-7724426381074333333/thumbnail/contents",
+      "media": "https://rest-u008.immedia-semi.com/api/v4/accounts/121212/media/EVM-34563456-34563456-12345666-sedona-123123-pir-7724426381074333333/video/contents",
       "event_type": "pir",
       "cv_detection": [],
       "no_media_reason": null,

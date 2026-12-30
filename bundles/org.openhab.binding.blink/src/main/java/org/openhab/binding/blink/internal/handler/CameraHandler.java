@@ -180,7 +180,7 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
         } catch (IOException e) {
             logger.warn("Camera {} command {} failed, going OFFLINE. Error was: {}", thing.getLabel(),
                     channelUID.getId(), e);
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, "Command Failed");
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Command Failed");
         }
     }
 
@@ -213,7 +213,7 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
         Bridge bridge = getBridge();
         if (bridge == null || bridge.getHandler() == null) {
             logger.warn("Cannot handle commands of blink things without a bridge: {}", thing.getUID().getAsString());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "no bridge");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "no bridge");
             return;
         }
         accountHandler = (AccountHandler) bridge.getHandler();
@@ -321,7 +321,7 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
                         when = Instant.parse(myCamera.details.camera[0].battery_check_time);
                     }
                 }
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                         "Offline, according to Blink, since " + dateOnlyFormatter.format(when));
             } else {
                 updateStatus(ThingStatus.ONLINE);
@@ -334,7 +334,7 @@ public class CameraHandler extends BaseThingHandler implements EventListener {
             // It also appears that cameras with dead batteries are no longer in Blink's list via the API,
             // although the Blink app shows dead cameras as "offline, click here to troubleshoot".
             // We will do the same--show it as OFFLINE (but we don't offer to help troubleshoot).
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                     "Camera state could not be updated (e.g. battery dead / unplugged / deleted / account offline)");
         }
     }
