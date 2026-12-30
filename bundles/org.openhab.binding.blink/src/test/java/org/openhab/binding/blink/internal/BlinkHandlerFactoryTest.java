@@ -35,9 +35,9 @@ import org.openhab.core.storage.StorageService;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.binding.ThingHandler;
+import org.ops4j.pax.web.service.http.HttpService;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
-import org.ops4j.pax.web.service.http.HttpService;
 
 /**
  * Test class.

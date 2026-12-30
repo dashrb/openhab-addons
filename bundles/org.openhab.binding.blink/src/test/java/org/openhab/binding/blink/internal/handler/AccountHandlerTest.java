@@ -66,10 +66,10 @@ import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
 import org.openhab.core.thing.internal.BridgeImpl;
 import org.openhab.core.thing.internal.ThingImpl;
+import org.ops4j.pax.web.service.http.HttpService;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Version;
-import org.ops4j.pax.web.service.http.HttpService;
 
 import com.google.gson.Gson;
 
@@ -87,6 +87,7 @@ class AccountHandlerTest extends JavaTest {
     private static final Long NETWORK_ID = 123L;
     private static final ThingTypeUID THING_TYPE_UID = new ThingTypeUID("blink", "account");
     private static final OffsetDateTime UPDATED_AT = OffsetDateTime.of(2021, 12, 13, 14, 15, 16, 0, ZoneOffset.UTC);
+    private static final OffsetDateTime UPDATED_AT_PLUS_ONE_SEC = UPDATED_AT.plusSeconds(1);
     private static final long EVENT_ID = 0x00000000deadbeef;
 
     private @Mock @NonNullByDefault({}) HttpService httpService;
@@ -288,11 +289,11 @@ class AccountHandlerTest extends JavaTest {
         doReturn(events).when(accountService).getEvents(any(), any());
         accountHandler.loadEvents();
         verify(accountService).getEvents(same(accountHandler.blinkAccount), eq(Instant.EPOCH.atOffset(ZoneOffset.UTC)));
-        assertThat(accountHandler.eventSince, is(equalTo(UPDATED_AT)));
+        assertThat(accountHandler.eventSince, is(equalTo(UPDATED_AT_PLUS_ONE_SEC)));
         // assertThat(accountHandler.mediaManager.getLatestMotionEvents().size(), is(1));
         events.media.get(0).deleted = true;
         accountHandler.loadEvents();
-        verify(accountService).getEvents(same(accountHandler.blinkAccount), eq(UPDATED_AT));
+        verify(accountService).getEvents(same(accountHandler.blinkAccount), eq(UPDATED_AT_PLUS_ONE_SEC));
         // assertThat(accountHandler.mediaManager.getLatestMotionEvents().size(), is(0));
     }
 
